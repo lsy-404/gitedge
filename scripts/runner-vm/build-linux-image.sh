@@ -332,13 +332,14 @@ apt-get install -y --no-install-recommends \
 
 tar -xJf /tmp/node.tar.xz -C /opt
 ln -sfn "\$node_dir" /opt/node
+[[ -x "\$node_dir/bin/node" ]]
+export PATH="/opt/node/bin:\$node_dir/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 for command_name in node npm npx corepack; do
   if [[ -x "/opt/node/bin/\$command_name" ]]; then
     ln -sf "/opt/node/bin/\$command_name" "/usr/local/bin/\$command_name"
   fi
 done
 [[ "\$(node --version)" == v24.20.0 ]]
-export PATH="/opt/node/bin:\$node_dir/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 npm install --global --prefix "\$node_dir" --no-audit --no-fund "pnpm@\$pnpm_version"
 for command_name in pnpm pnpx; do
   [[ -x "\$node_dir/bin/\$command_name" ]]
