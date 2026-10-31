@@ -5,9 +5,9 @@ export PATH
 
 usage() {
   cat >&2 <<'EOF'
-Usage: build-linux-image.sh <x64|arm64> <committed-runtime.tar> <output.qcow2>
+Usage: build-linux-image.sh <x64|arm64> <committed-runtime.tar> <output.qcow2> <kvm|tcg>
 
-Builds a self-contained Ubuntu 24.04 runner image using libguestfs and KVM.
+Builds a self-contained Ubuntu 24.04 runner image using libguestfs and QEMU.
 EOF
 }
 
@@ -16,7 +16,7 @@ fail() {
   exit 1
 }
 
-if [[ $# -ne 3 ]]; then
+if [[ $# -ne 4 ]]; then
   usage
   exit 2
 fi
@@ -24,6 +24,7 @@ fi
 arch=$1
 runtime_archive=$2
 output_arg=$3
+acceleration=$4
 case "$arch" in
   x64)
     ubuntu_arch=amd64
@@ -55,9 +56,18 @@ case "$arch" in
     ;;
 esac
 
-[[ "$(uname -s)" == Linux ]] || fail "run this builder on Linux with KVM; host execution is not a fallback."
+case "$arch:$acceleration" in
+  x64:kvm|arm64:kvm) backend_setting=force_kvm ;;
+  arm64:tcg) backend_setting=force_tcg ;;
+  x64:tcg) fail "x64 image builds require KVM." ;;
+  *) fail "acceleration must be kvm for x64 or kvm|tcg for arm64." ;;
+esac
+
+[[ "$(uname -s)" == Linux ]] || fail "run this builder on Linux; host execution is not a fallback."
 [[ "$(uname -m)" == "$expected_host_arch" ]] || fail "the build host architecture must match the requested guest architecture."
-[[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]] || fail "KVM is unavailable to this user at /dev/kvm."
+if [[ "$acceleration" == kvm ]]; then
+  [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]] || fail "KVM is unavailable to this user at /dev/kvm."
+fi
 [[ -f "$runtime_archive" && ! -L "$runtime_archive" ]] || fail "the runtime archive must be a regular, non-symlink file."
 
 for command_name in curl sha256sum python3 qemu-img virt-customize virt-inspector virt-resize libguestfs-test-tool; do
@@ -95,10 +105,10 @@ export HOME=$scratch/home
 export TMPDIR=$scratch
 run_host_tool() {
   env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" LC_ALL=C \
-    LIBGUESTFS_BACKEND=direct LIBGUESTFS_BACKEND_SETTINGS=force_kvm "$@"
+    LIBGUESTFS_BACKEND=direct LIBGUESTFS_BACKEND_SETTINGS="$backend_setting" "$@"
 }
 if ! run_host_tool libguestfs-test-tool >/dev/null; then
-  fail "libguestfs appliance validation failed; install/configure libguestfs and KVM before building."
+  fail "libguestfs appliance validation failed; install/configure libguestfs and the requested acceleration before building."
 fi
 cp -- "$runtime_archive" "$scratch/runtime.tar"
 chmod 0600 "$scratch/runtime.tar"

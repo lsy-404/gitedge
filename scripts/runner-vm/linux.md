@@ -23,14 +23,16 @@ select TCG explicitly and verify its performance for the intended jobs.
 
 ## Building the base image
 
-`build-linux-image.sh <x64|arm64> <committed-runtime.tar> <output.qcow2>` builds
-a standalone, sparse 40 GiB qcow2 image. Run it on Linux on the same CPU
-architecture as the image. The builder requires an accessible `/dev/kvm`,
-`qemu-img`, `virt-customize`, `virt-inspector`, `virt-resize`,
-`libguestfs-test-tool`, Python 3, `curl`, and `sha256sum`. It validates the
-libguestfs appliance before downloading anything and forces libguestfs KVM;
-missing KVM or appliance support is an error. It never installs tools on the
-host or executes the guest runtime there.
+`build-linux-image.sh <x64|arm64> <committed-runtime.tar> <output.qcow2>
+<kvm|tcg>` builds a standalone, sparse 40 GiB qcow2 image. Run it on Linux on
+the same CPU architecture as the image. The builder requires `qemu-img`,
+`virt-customize`, `virt-inspector`, `virt-resize`, `libguestfs-test-tool`,
+Python 3, `curl`, and `sha256sum`. x64 images require `kvm`; arm64 accepts
+explicit `kvm` or `tcg`. KVM requires an accessible `/dev/kvm`; TCG is software
+emulation and may be slow. The builder validates the libguestfs appliance with
+the selected acceleration before downloading anything and never falls back
+between acceleration modes. It never installs tools on the host or executes
+the guest runtime there.
 
 Pass a tar created from a committed GitEdge revision with `git archive`. The
 archive must contain only the broker runtime files accepted by the builder,
@@ -52,7 +54,8 @@ git archive --format=tar --prefix=gitedge/ "$COMMIT" \
   ':(glob)scripts/runner-vm/*.ps1' scripts/signing \
   packages/contracts/runner-scheduling.mjs src/worker/common/readText.ts \
   > runtime.tar
-scripts/runner-vm/build-linux-image.sh x64 runtime.tar /var/lib/gitedge/images/linux-x64.qcow2
+scripts/runner-vm/build-linux-image.sh x64 runtime.tar /var/lib/gitedge/images/linux-x64.qcow2 kvm
+scripts/runner-vm/build-linux-image.sh arm64 runtime.tar /var/lib/gitedge/images/linux-arm64.qcow2 tcg
 ```
 
 The inputs are pinned and checked against their publishers' SHA-256 lists:
@@ -118,4 +121,5 @@ partition, `virt-resize --expand` to grow it into the 40 GiB disk, then
 inside the guest. See the [virt-customize manual](https://libguestfs.org/virt-customize.1.html),
 [virt-inspector manual](https://libguestfs.org/virt-inspector.1.html),
 [virt-resize manual](https://libguestfs.org/virt-resize.1.html), and
-[libguestfs KVM backend settings](https://libguestfs.org/guestfs.3.html).
+[libguestfs backend settings](https://libguestfs.org/guestfs.3.html), including
+`force_kvm` and `force_tcg`.
