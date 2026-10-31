@@ -105,12 +105,17 @@ unavailable and requires a separate performance check.
 
 The curl, libguestfs, QEMU and Python helpers run with a temporary home and a
 minimal environment; host credential variables and the SSH-agent socket are
-not forwarded. Direct outbound network access is required.
+not forwarded. Direct outbound network access is required. During provisioning
+the libguestfs appliance uses its isolated QEMU user network; the builder
+temporarily configures that appliance and the guest resolver, then restores the
+guest's original resolver before publication. It does not change host network
+settings. The user-network DNS and address layout follows the
+[QEMU user networking documentation](https://www.qemu.org/docs/master/system/devices/net.html).
 
 The builder uses libguestfs `virt-inspector` to locate the Ubuntu root
 partition, `virt-resize --expand` to grow it into the 40 GiB disk, then
-`virt-customize --upload` and `--run` to install the verified runtime inside
-the guest. See the [virt-customize manual](https://libguestfs.org/virt-customize.1.html),
+`virt-customize --upload` and `--run-command` to install the verified runtime
+inside the guest. See the [virt-customize manual](https://libguestfs.org/virt-customize.1.html),
 [virt-inspector manual](https://libguestfs.org/virt-inspector.1.html),
 [virt-resize manual](https://libguestfs.org/virt-resize.1.html), and
 [libguestfs KVM backend settings](https://libguestfs.org/guestfs.3.html).

@@ -305,6 +305,24 @@ pnpm_version='$pnpm_version'
 node_dir="/opt/node-v24.20.0-linux-\$node_arch"
 rust_target='$rust_target'
 
+# The libguestfs appliance uses this QEMU user-network layout.
+ip link set dev eth0 up
+ip address replace 169.254.2.15/16 dev eth0
+ip route replace default via 169.254.2.2 dev eth0
+
+resolver_kind=missing
+resolver_saved=
+if [ -L /etc/resolv.conf ]; then
+  resolver_kind=link
+  resolver_saved=\$(readlink /etc/resolv.conf)
+elif [ -e /etc/resolv.conf ]; then
+  resolver_kind=file
+  test ! -e /tmp/gitedge-original-resolv.conf
+  cp -a /etc/resolv.conf /tmp/gitedge-original-resolv.conf
+fi
+rm -f /etc/resolv.conf
+printf 'nameserver 169.254.2.3\noptions timeout:2 attempts:3\n' > /etc/resolv.conf
+
 apt-get update
 apt-get install -y --no-install-recommends \
   ca-certificates curl git git-lfs sudo xz-utils tar \
@@ -385,6 +403,12 @@ rm -f /var/lib/dbus/machine-id /var/lib/systemd/random-seed
 install -d -o root -g root -m 0755 /var/lib/dbus
 ln -s /etc/machine-id /var/lib/dbus/machine-id
 apt-get autoremove -y --purge
+rm -f /etc/resolv.conf
+case "\$resolver_kind" in
+  link) ln -s "\$resolver_saved" /etc/resolv.conf ;;
+  file) mv /tmp/gitedge-original-resolv.conf /etc/resolv.conf ;;
+  missing) ;;
+esac
 apt-get clean
 rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb \
   /root/.cache /root/.npm /root/.local/share/pnpm/store \
