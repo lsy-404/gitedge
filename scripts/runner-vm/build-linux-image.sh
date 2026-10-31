@@ -440,8 +440,13 @@ run_host_tool qemu-img create -f qcow2 "$staged" 40G >/dev/null
 run_host_tool virt-resize --format qcow2 --unknown-filesystems ignore \
   --expand "$root_partition" --no-expand-content "$scratch/$ubuntu_file" "$staged"
 resized_root_partition=$(inspect_root_partition "$staged") || fail "could not identify the Ubuntu root partition in the resized image."
+filesystem_epoch=$(date -u +%s)
+[[ "$filesystem_epoch" =~ ^[0-9]+$ ]] || fail "could not read the host UTC epoch."
 run_host_tool guestfish --rw --format=qcow2 -a "$staged" run : \
+  debug sh "date -u -s @$filesystem_epoch" : \
   e2fsck-f "$resized_root_partition" : resize2fs "$resized_root_partition"
+provision_epoch=$(date -u +%s)
+[[ "$provision_epoch" =~ ^[0-9]+$ ]] || fail "could not read the host UTC epoch."
 run_host_tool virt-customize --network --smp 4 --memsize 4096 \
   --format qcow2 -a "$staged" \
   --upload "$scratch/runtime.tar:/tmp/runtime.tar" \
@@ -449,6 +454,7 @@ run_host_tool virt-customize --network --smp 4 --memsize 4096 \
   --upload "$scratch/$runner_file:/tmp/actions-runner.tar.gz" \
   --upload "$scratch/$rustup_file:/tmp/rustup-init" \
   --upload "$provision_script:/tmp/gitedge-provision.sh" \
+  --run-command "date -u -s @$provision_epoch" \
   --run-command "/bin/bash /tmp/gitedge-provision.sh" --no-logfile
 run_host_tool qemu-img check "$staged"
 image_info=$(run_host_tool qemu-img info --output=json "$staged")
