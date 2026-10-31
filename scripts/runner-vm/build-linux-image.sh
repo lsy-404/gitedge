@@ -273,7 +273,7 @@ if info.get("format") != "qcow2":
 PY
 
 root_partition=$(run_host_tool virt-inspector --no-applications --no-icon \
-  --format qcow2 -a "$scratch/$ubuntu_file" | run_host_tool python3 -c '
+  --format=qcow2 -a "$scratch/$ubuntu_file" | run_host_tool python3 -c '
 import re
 import sys
 import xml.etree.ElementTree as ET
