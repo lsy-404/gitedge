@@ -4,9 +4,11 @@ Install libvirt with the QEMU system driver, Python 3 with the `libvirt` and
 `libvirt_qemu` bindings, `qemu-img`, and the `acl` tools (`setfacl` and
 `getfacl`). Configure `qemuUser` to the actual account used by libvirt's QEMU
 processes. The broker owns the private `vmRoot`; its parent ACLs must let the
-broker and `qemuUser` traverse the path. The provider grants `qemuUser` access
-to the per-job directory, overlay and NVRAM, and read-only access to the base
-image. ACL failures stop VM creation.
+broker and `qemuUser` traverse the path. The provider grants `qemuUser`
+traverse-only access to a per-job directory, read/write access to that job's
+overlay and NVRAM, and read-only access to the base image. It does not change
+ACLs on `vmRoot`, state or credential directories. ACL failures stop VM
+creation.
 
 Use an immutable qcow2 base image and a pre-created, active, restricted libvirt
 network named by `networkName`. The provider never creates or removes networks.

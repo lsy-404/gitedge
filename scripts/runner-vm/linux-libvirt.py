@@ -290,7 +290,7 @@ class LinuxVm:
                     if within_run_directory:
                         raise VmFailure("run_directory_shared_with_other_domain")
 
-    def _directory_acl_exists(self):
+    def _directory_acl_state(self):
         try:
             result = subprocess.run(
                 ["getfacl", "-cp", self.directory],
@@ -300,9 +300,22 @@ class LinuxVm:
                 timeout=10,
             )
         except Exception:
+            raise VmFailure("directory_acl_unavailable") from None
+        entries = {
+            line.strip()
+            for line in result.stdout.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        }
+        baseline = {"user::rwx", "group::---", "other::---"}
+        qemu_traverse = baseline | {
+            f"user:{self.qemu_user}:--x",
+            "mask::--x",
+        }
+        if entries == baseline:
             return False
-        prefix = f"user:{self.qemu_user}:"
-        return any(line.startswith(prefix) for line in result.stdout.splitlines())
+        if entries == qemu_traverse:
+            return True
+        raise VmFailure("directory_acl_mismatch")
 
     def _verify_domain(self, domain, config, overlay, nvram):
         if domain.name() != self.name or domain.UUIDString().lower() != self.identifier:
@@ -389,7 +402,8 @@ class LinuxVm:
             ):
                 raise VmFailure("domain_identity_collision")
         if not owner_exists:
-            if domain is not None or overlay_exists or nvram_exists:
+            acl_applied = self._directory_acl_state()
+            if domain is not None or overlay_exists or nvram_exists or acl_applied:
                 raise VmFailure("recovery_ownership_marker_missing")
             self.connection.close()
             self.connection = None
@@ -420,7 +434,7 @@ class LinuxVm:
 
         self.overlay_owned = overlay_exists
         self.nvram_owned = nvram_exists
-        self.directory_acl_applied = self._directory_acl_exists()
+        self.directory_acl_applied = self._directory_acl_state()
         recovered = domain is not None or overlay_exists or nvram_exists
         self._cleanup()
         os.unlink(owner_path)
@@ -471,8 +485,12 @@ class LinuxVm:
         base = config.get("baseImage")
         if not isinstance(base, str) or not os.path.isabs(base):
             raise VmFailure("invalid_base_image")
+        if self._directory_acl_state():
+            raise VmFailure("directory_acl_preexists")
+        self._set_acl(self.directory, f"u:{self.qemu_user}:--x")
         self.directory_acl_applied = True
-        self._set_acl(self.directory, f"u:{self.qemu_user}:rwx")
+        if not self._directory_acl_state():
+            raise VmFailure("directory_acl_not_applied")
         base = os.path.realpath(base)
         base_info = os.stat(base, follow_symlinks=False)
         if not stat.S_ISREG(base_info.st_mode):
@@ -786,13 +804,16 @@ class LinuxVm:
                 cleanup_error = VmFailure("nvram_cleanup_failed")
         if self.directory_acl_applied and self.directory is not None:
             try:
-                subprocess.run(
-                    ["setfacl", "-x", f"u:{self.qemu_user}", self.directory],
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                )
+                if self._directory_acl_state():
+                    subprocess.run(
+                        ["setfacl", "-x", f"u:{self.qemu_user}", self.directory],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                    )
+                if self._directory_acl_state():
+                    raise VmFailure("directory_acl_cleanup_failed")
                 self.directory_acl_applied = False
             except Exception:
                 cleanup_error = VmFailure("directory_acl_cleanup_failed")

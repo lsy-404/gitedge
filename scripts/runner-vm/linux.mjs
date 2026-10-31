@@ -132,11 +132,12 @@ function ownerMarker(config) {
 
 async function validateRunDirectory(directory, { recovering = false } = {}) {
   const details = await lstat(directory);
+  const allowedGroupMode = recovering ? 0o010 : 0;
   if (
     !details.isDirectory() ||
     details.isSymbolicLink() ||
     details.uid !== process.getuid() ||
-    (!recovering && (details.mode & 0o077) !== 0) ||
+    (details.mode & 0o077) !== allowedGroupMode ||
     (await realpath(directory)) !== path.resolve(directory)
   )
     throw new Error("The Linux VM run directory is not private to the broker.");
