@@ -282,8 +282,10 @@ if info.get("format") != "qcow2":
     raise SystemExit(1)
 PY
 
-root_partition=$(run_host_tool virt-inspector --no-applications --no-icon \
-  --format=qcow2 -a "$scratch/$ubuntu_file" | run_host_tool python3 -c '
+inspect_root_partition() {
+  local image_path=$1
+  run_host_tool virt-inspector --no-applications --no-icon \
+    --format=qcow2 -a "$image_path" | run_host_tool python3 -c '
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -300,9 +302,12 @@ if system.findtext("arch") != expected_arch:
     raise SystemExit("base image architecture does not match the requested architecture")
 device = system.findtext("root")
 if not device or not re.fullmatch(r"/dev/(?:sd[a-z][0-9]+|vd[a-z][0-9]+|nvme[0-9]+n[0-9]+p[0-9]+)", device):
-    raise SystemExit("Ubuntu root filesystem is not on a directly expandable partition")
+    raise SystemExit("Ubuntu root filesystem is not on a partition")
 print(device)
-' "$arch") || fail "could not identify the Ubuntu root partition for expansion."
+' "$arch"
+}
+
+root_partition=$(inspect_root_partition "$scratch/$ubuntu_file") || fail "could not identify the Ubuntu root partition in the base image."
 
 provision_script=$scratch/provision.sh
 cat > "$provision_script" <<EOF
@@ -430,7 +435,10 @@ chmod 0600 "$provision_script"
 
 run_host_tool qemu-img create -f qcow2 "$staged" 40G >/dev/null
 run_host_tool virt-resize --format qcow2 --unknown-filesystems error \
-  --expand "$root_partition" "$scratch/$ubuntu_file" "$staged"
+  --expand "$root_partition" --no-expand-content "$scratch/$ubuntu_file" "$staged"
+resized_root_partition=$(inspect_root_partition "$staged") || fail "could not identify the Ubuntu root partition in the resized image."
+run_host_tool guestfish --rw --format=qcow2 -a "$staged" run : \
+  e2fsck-f "$resized_root_partition" : resize2fs "$resized_root_partition"
 run_host_tool virt-customize --network --smp 4 --memsize 4096 \
   --format qcow2 -a "$staged" \
   --upload "$scratch/runtime.tar:/tmp/runtime.tar" \

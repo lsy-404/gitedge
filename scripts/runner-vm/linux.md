@@ -116,9 +116,10 @@ settings. The user-network DNS and address layout follows the
 [QEMU user networking documentation](https://www.qemu.org/docs/master/system/devices/net.html).
 
 The builder uses libguestfs `virt-inspector` to locate the Ubuntu root
-partition, `virt-resize --expand` to grow it into the 40 GiB disk, then
-`virt-customize --upload` and `--run-command` to install the verified runtime
-inside the guest. See the [virt-customize manual](https://libguestfs.org/virt-customize.1.html),
+partition, `virt-resize --expand --no-expand-content` to size the partition,
+then inspects the resized image again and uses `guestfish` to check and expand
+the root filesystem. `virt-customize --upload` and `--run-command` install the
+verified runtime inside the guest. See the [virt-customize manual](https://libguestfs.org/virt-customize.1.html),
 [virt-inspector manual](https://libguestfs.org/virt-inspector.1.html),
 [virt-resize manual](https://libguestfs.org/virt-resize.1.html), and
 [libguestfs backend settings](https://libguestfs.org/guestfs.3.html), including
