@@ -402,7 +402,8 @@ run_host_tool virt-customize --network --smp 4 --memsize 4096 \
   --upload "$scratch/$node_file:/tmp/node.tar.xz" \
   --upload "$scratch/$runner_file:/tmp/actions-runner.tar.gz" \
   --upload "$scratch/$rustup_file:/tmp/rustup-init" \
-  --run "$provision_script" --no-logfile
+  --upload "$provision_script:/tmp/gitedge-provision.sh" \
+  --run-command "/bin/bash /tmp/gitedge-provision.sh" --no-logfile
 run_host_tool qemu-img check "$staged"
 image_info=$(run_host_tool qemu-img info --output=json "$staged")
 run_host_tool python3 - "$image_info" <<'PY' || fail "final runner image did not pass qcow2 size/independence validation."
