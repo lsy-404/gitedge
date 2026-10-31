@@ -64,15 +64,28 @@ The inputs are pinned and checked against their publishers' SHA-256 lists:
   [official release checksums](https://nodejs.org/download/release/v24.20.0/SHASUMS256.txt).
 - GitHub Actions runner `2.338.2` Linux x64/arm64 tarballs from the
   [official runner release](https://github.com/actions/runner/releases/tag/v2.338.2).
+- rustup-init `1.29.2` for x86_64/aarch64 Linux from its
+  [official archive](https://static.rust-lang.org/rustup/archive/1.29.2/). Its
+  official [x86_64 checksum](https://static.rust-lang.org/rustup/archive/1.29.2/x86_64-unknown-linux-gnu/rustup-init.sha256)
+  is `5be191e8c70a5007074254cb74d78dbfdd25cd5a61c27de7b8e5410122ec24f4`; the
+  [aarch64 checksum](https://static.rust-lang.org/rustup/archive/1.29.2/aarch64-unknown-linux-gnu/rustup-init.sha256)
+  is `a9c168dbea81a84671c6b7a5c1795cb0eb699020110d107ddfca427bd797e697`. Rust
+  `1.99.1` is installed from the [official Rust release](https://blog.rust-lang.org/2026/10/15/Rust-1.99.1/);
+  its [dated channel manifest](https://static.rust-lang.org/dist/2026-10-15/channel-rust-1.99.1.toml)
+  lists both architecture-specific musl standard libraries.
 
-The image includes Git, Git LFS, sudo, Python 3, Ubuntu's Rust/Cargo/rustfmt/
-Clippy packages, Node.js 24, the project-pinned pnpm version, production
-dependencies for both runtime packages, the verified Actions runner, and
-QEMU guest agent. It creates `/opt/gitedge-job` for job files. The runner is
-not configured or registered in the image. Build-time archives and package
-caches, cloud-init metadata state, SSH server/host keys, machine ID and random
-seed are cleared before publication. The root password is locked; QEMU guest
-agent still executes guest operations as root.
+The image includes Git, Git LFS, sudo, Python 3, Node.js 24, the project-pinned
+pnpm version, Rust 1.99.1 with the default rustup profile and the matching
+`x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl` target, plus
+`musl-tools` and production dependencies for both runtime packages. Node/npm/
+pnpm/pnpx and Rust tool shims are reachable through `/usr/local/bin` for QGA
+commands. The official Actions runner and QEMU guest agent are also included.
+It creates `/opt/gitedge-job` for job files. The runner is not configured or
+registered in the image. Build-time archives and package caches, including
+Cargo registry/git data and rustup downloads, cloud-init metadata state, SSH
+server/host keys, machine ID and random seed are cleared before publication.
+The installed Rust toolchain remains under `/root/.rustup`; the root password
+is locked while QEMU guest agent can still execute guest operations as root.
 
 Keep `vmRoot` separate from broker credentials and state, for example under
 `/var/lib/gitedge/runner-vms/<broker-id>`. The broker's `.broker-owner.json`

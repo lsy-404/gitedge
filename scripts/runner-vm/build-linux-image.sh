@@ -33,6 +33,9 @@ case "$arch" in
     node_sha=2f2c0da162318f0de47665410c7c8c2ed3d36c8f3105de4bbc61176c70a7cbf2
     runner_sha=baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
     expected_host_arch=x86_64
+    rustup_host=x86_64-unknown-linux-gnu
+    rust_target=x86_64-unknown-linux-musl
+    rustup_sha=5be191e8c70a5007074254cb74d78dbfdd25cd5a61c27de7b8e5410122ec24f4
     ;;
   arm64)
     ubuntu_arch=arm64
@@ -42,6 +45,9 @@ case "$arch" in
     node_sha=5f4ddab610c1ab2016b3c227cebdbf6d9495161487e4739c7b90090595f465f7
     runner_sha=670adb2f268fe21dcbb58b3db0e0aa9d5b3bddfe2c651481336e561ff86de945
     expected_host_arch=aarch64
+    rustup_host=aarch64-unknown-linux-gnu
+    rust_target=aarch64-unknown-linux-musl
+    rustup_sha=a9c168dbea81a84671c6b7a5c1795cb0eb699020110d107ddfca427bd797e697
     ;;
   *)
     usage
@@ -232,9 +238,11 @@ PY
 ubuntu_file=ubuntu-24.04-server-cloudimg-$ubuntu_arch.img
 node_file=node-v24.20.0-linux-$node_arch.tar.xz
 runner_file=actions-runner-linux-$runner_arch-2.338.2.tar.gz
+rustup_file=rustup-init
 ubuntu_url=https://cloud-images.ubuntu.com/releases/releases/noble/release-20261017/$ubuntu_file
 node_url=https://nodejs.org/download/release/v24.20.0/$node_file
 runner_url=https://github.com/actions/runner/releases/download/v2.338.2/$runner_file
+rustup_url=https://static.rust-lang.org/rustup/archive/1.29.2/$rustup_host/$rustup_file
 
 download_verified() {
   local url=$1
@@ -252,6 +260,7 @@ download_verified() {
 download_verified "$ubuntu_url" "$scratch/$ubuntu_file" "$ubuntu_sha"
 download_verified "$node_url" "$scratch/$node_file" "$node_sha"
 download_verified "$runner_url" "$scratch/$runner_file" "$runner_sha"
+download_verified "$rustup_url" "$scratch/$rustup_file" "$rustup_sha"
 
 base_info=$(run_host_tool qemu-img info --output=json "$scratch/$ubuntu_file")
 run_host_tool python3 - "$base_info" <<'PY' || fail "Ubuntu download is not a qcow2 image."
@@ -290,16 +299,18 @@ cat > "$provision_script" <<EOF
 #!/bin/bash
 set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
+export HOME=/root
 node_arch='$node_arch'
 pnpm_version='$pnpm_version'
 node_dir="/opt/node-v24.20.0-linux-\$node_arch"
+rust_target='$rust_target'
 
 apt-get update
 apt-get install -y --no-install-recommends \
   ca-certificates curl git git-lfs sudo xz-utils tar \
   build-essential clang cmake ninja-build pkg-config libssl-dev libffi-dev \
   python3 python3-pip python3-venv python-is-python3 \
-  rustc cargo rustfmt rust-clippy qemu-guest-agent
+  musl-tools qemu-guest-agent
 
 tar -xJf /tmp/node.tar.xz -C /opt
 ln -sfn "\$node_dir" /opt/node
@@ -309,7 +320,31 @@ for command_name in node npm npx corepack; do
   fi
 done
 [[ "\$(node --version)" == v24.20.0 ]]
-npm install --global --no-audit --no-fund "pnpm@\$pnpm_version"
+export PATH="/opt/node/bin:\$node_dir/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+npm install --global --prefix "\$node_dir" --no-audit --no-fund "pnpm@\$pnpm_version"
+for command_name in pnpm pnpx; do
+  [[ -x "\$node_dir/bin/\$command_name" ]]
+  ln -sf "\$node_dir/bin/\$command_name" "/usr/local/bin/\$command_name"
+done
+[[ "\$(pnpm --version)" == "\$pnpm_version" ]]
+
+export CARGO_HOME=/root/.cargo
+export RUSTUP_HOME=/root/.rustup
+chmod 0700 /tmp/rustup-init
+/tmp/rustup-init -y --no-modify-path --profile default --default-toolchain 1.99.1
+export PATH="\$CARGO_HOME/bin:\$PATH"
+[[ "\$(rustup --version)" == rustup\ 1.29.2* ]]
+rustup target add --toolchain 1.99.1 "\$rust_target"
+[[ "\$(rustc --version)" == rustc\ 1.99.1* ]]
+rustup target list --installed | grep -Fx "\$rust_target" >/dev/null
+for command_name in cargo rustc rustup rustfmt clippy-driver cargo-clippy rustdoc; do
+  [[ -x "\$CARGO_HOME/bin/\$command_name" ]]
+  ln -sf "\$CARGO_HOME/bin/\$command_name" "/usr/local/bin/\$command_name"
+done
+cat > /root/.cargo/config.toml <<EOF_RUST
+[target.\$rust_target]
+linker = "musl-gcc"
+EOF_RUST
 
 install -d -o root -g root -m 0755 /opt/gitedge-runtime
 tar -xf /tmp/runtime.tar -C /opt/gitedge-runtime --strip-components=1 --no-same-owner --no-same-permissions
@@ -353,7 +388,8 @@ apt-get autoremove -y --purge
 apt-get clean
 rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb \
   /root/.cache /root/.npm /root/.local/share/pnpm/store \
-  /root/.cargo/registry /root/.cargo/git /tmp/* /var/tmp/*
+  /root/.cargo/registry /root/.cargo/git /root/.rustup/downloads /root/.rustup/tmp \
+  /tmp/* /var/tmp/*
 EOF
 chmod 0600 "$provision_script"
 
@@ -365,6 +401,7 @@ run_host_tool virt-customize --network --smp 4 --memsize 4096 \
   --upload "$scratch/runtime.tar:/tmp/runtime.tar" \
   --upload "$scratch/$node_file:/tmp/node.tar.xz" \
   --upload "$scratch/$runner_file:/tmp/actions-runner.tar.gz" \
+  --upload "$scratch/$rustup_file:/tmp/rustup-init" \
   --run "$provision_script" --no-logfile
 run_host_tool qemu-img check "$staged"
 image_info=$(run_host_tool qemu-img info --output=json "$staged")
