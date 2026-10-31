@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { lstat, readFile, realpath, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -36,6 +36,12 @@ function validateConfig(config, context) {
     throw new TypeError("context.directory must be absolute.");
   if (!context.signal || typeof context.signal.addEventListener !== "function")
     throw new TypeError("context.signal must be an AbortSignal.");
+  if (!path.isAbsolute(requireString(config.vmRoot, "config.vmRoot")))
+    throw new TypeError("config.vmRoot must be absolute.");
+  const vmRoot = path.resolve(config.vmRoot);
+  const directory = path.resolve(context.directory);
+  if (directory !== path.join(vmRoot, "runs", uuid))
+    throw new TypeError("context.directory must match vmRoot/runs/<id>.");
   if (!path.isAbsolute(requireString(config.baseImage, "config.baseImage")))
     throw new TypeError("config.baseImage must be absolute.");
   if (!["x64", "arm64"].includes(config.arch))
@@ -87,7 +93,53 @@ function validateConfig(config, context) {
     libvirtUri: config.libvirtUri,
     id: uuid,
     directory: path.resolve(context.directory),
+    vmRoot,
   };
+}
+
+function ownerMarker(config) {
+  const {
+    baseImage,
+    arch,
+    acceleration,
+    cpus,
+    memoryMiB,
+    networkName,
+    qemuUser,
+    guestRoot,
+    guestNode,
+    firmware,
+  } = config;
+  return {
+    version: 1,
+    driver: "linux",
+    id: config.id,
+    name: `ge-${config.id}`,
+    machine: {
+      baseImage,
+      arch,
+      acceleration,
+      cpus,
+      memoryMiB,
+      networkName,
+      qemuUser,
+      guestRoot,
+      guestNode,
+      ...(firmware ? { firmware } : {}),
+    },
+  };
+}
+
+async function validateRunDirectory(directory, { recovering = false } = {}) {
+  const details = await lstat(directory);
+  if (
+    !details.isDirectory() ||
+    details.isSymbolicLink() ||
+    details.uid !== process.getuid() ||
+    (!recovering && (details.mode & 0o077) !== 0) ||
+    (await realpath(directory)) !== path.resolve(directory)
+  )
+    throw new Error("The Linux VM run directory is not private to the broker.");
 }
 
 function abortError() {
@@ -191,6 +243,15 @@ export async function createLinuxVm(config, context) {
   if (context.signal.aborted) throw abortError();
   const guestAgentSource = await readFile(new URL("./guest.mjs", import.meta.url));
   if (context.signal.aborted) throw abortError();
+  await validateRunDirectory(parsed.directory);
+  const ownerPath = path.join(parsed.directory, "owner.json");
+  const ownerData = JSON.stringify(ownerMarker(parsed));
+  if (Buffer.byteLength(ownerData) > 8192)
+    throw new RangeError("Linux VM ownership metadata exceeds its size limit.");
+  await writeFile(ownerPath, ownerData, {
+    flag: "wx",
+    mode: 0o600,
+  });
   const helper = new LibvirtHelper();
   let created = false;
   let disposing;
@@ -362,5 +423,23 @@ export async function createLinuxVm(config, context) {
     }
     if (context.signal.aborted) throw abortError();
     throw error;
+  }
+}
+
+export async function recoverLinuxVm(machine, { id, directory }) {
+  const parsed = validateConfig(machine, {
+    id,
+    directory,
+    signal: new AbortController().signal,
+  });
+  await validateRunDirectory(parsed.directory, { recovering: true });
+  const helper = new LibvirtHelper();
+  try {
+    return await helper.request("recover", { config: parsed }, 90_000);
+  } catch (error) {
+    await helper.stop();
+    throw error;
+  } finally {
+    await helper.exited;
   }
 }

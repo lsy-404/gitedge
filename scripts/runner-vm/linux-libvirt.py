@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 import uuid
+import xml.etree.ElementTree as ElementTree
 import xml.sax.saxutils
 
 import libvirt
@@ -33,6 +34,7 @@ class LinuxVm:
         self.connection = None
         self.domain = None
         self.name = None
+        self.identifier = None
         self.overlay = None
         self.overlay_owned = False
         self.nvram = None
@@ -95,6 +97,335 @@ class LinuxVm:
             timeout=10,
         )
 
+    @staticmethod
+    def _machine_marker(config):
+        keys = (
+            "baseImage",
+            "arch",
+            "acceleration",
+            "cpus",
+            "memoryMiB",
+            "networkName",
+            "qemuUser",
+            "guestRoot",
+            "guestNode",
+            "firmware",
+        )
+        return {key: config[key] for key in keys if key in config}
+
+    def _run_identity(self, config, require_private):
+        if not isinstance(config, dict):
+            raise VmFailure("invalid_config")
+        raw_id = config.get("id")
+        try:
+            identifier = str(uuid.UUID(raw_id))
+        except (ValueError, TypeError, AttributeError):
+            raise VmFailure("invalid_job_id") from None
+        if raw_id != identifier:
+            raise VmFailure("invalid_job_id")
+        self.identifier = identifier
+        self.name = "ge-" + identifier
+        self.directory = config.get("directory")
+        vm_root = config.get("vmRoot")
+        if (
+            not isinstance(vm_root, str)
+            or not os.path.isabs(vm_root)
+            or not isinstance(self.directory, str)
+            or not os.path.isabs(self.directory)
+            or os.path.abspath(self.directory)
+            != os.path.join(os.path.abspath(vm_root), "runs", identifier)
+            or os.path.realpath(self.directory) != os.path.abspath(self.directory)
+        ):
+            raise VmFailure("invalid_run_directory")
+        info = os.stat(self.directory, follow_symlinks=False)
+        if (
+            not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != os.geteuid()
+            or (require_private and info.st_mode & 0o077)
+        ):
+            raise VmFailure("run_directory_not_private")
+        self.guest_root = self._normalized_guest_path(config.get("guestRoot"))
+        self.guest_node = self._normalized_guest_path(config.get("guestNode"))
+        self.qemu_user = config.get("qemuUser")
+        if not isinstance(self.qemu_user, str) or not re.fullmatch(
+            r"[a-z_][a-z0-9_-]{0,31}", self.qemu_user
+        ):
+            raise VmFailure("invalid_qemu_user")
+        return config
+
+    def _expected_owner(self, config):
+        return {
+            "version": 1,
+            "driver": "linux",
+            "id": self.identifier,
+            "name": self.name,
+            "machine": self._machine_marker(config),
+        }
+
+    def _read_owner(self, config, *, missing_ok=False):
+        owner_path = os.path.join(self.directory, "owner.json")
+        try:
+            details = os.stat(owner_path, follow_symlinks=False)
+        except FileNotFoundError:
+            if missing_ok:
+                return False
+            raise VmFailure("owner_marker_missing") from None
+        if (
+            not stat.S_ISREG(details.st_mode)
+            or details.st_uid != os.geteuid()
+            or details.st_mode & 0o077
+            or details.st_size > 8192
+        ):
+            raise VmFailure("owner_marker_invalid")
+        try:
+            descriptor = os.open(
+                owner_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            )
+            with os.fdopen(descriptor, "r", encoding="utf-8") as marker_file:
+                raw = marker_file.read(8193)
+            if len(raw.encode("utf-8")) > 8192:
+                raise VmFailure("owner_marker_invalid")
+            marker = json.loads(raw)
+        except VmFailure:
+            raise
+        except Exception:
+            raise VmFailure("owner_marker_invalid") from None
+        if marker != self._expected_owner(config):
+            raise VmFailure("owner_marker_mismatch")
+        return True
+
+    @staticmethod
+    def _exists_regular(path):
+        try:
+            info = os.stat(path, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISREG(info.st_mode):
+            raise VmFailure("owned_file_invalid")
+        return True
+
+    @staticmethod
+    def _verify_overlay(path, base_image):
+        result = subprocess.run(
+            ["qemu-img", "info", "--output=json", path],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        details = json.loads(result.stdout)
+        backing = details.get("full-backing-filename") or details.get("backing-filename")
+        if details.get("format") != "qcow2" or not isinstance(backing, str):
+            raise VmFailure("overlay_is_not_a_backed_qcow2")
+        if not os.path.isabs(backing):
+            backing = os.path.join(os.path.dirname(path), backing)
+        if os.path.realpath(backing) != os.path.realpath(base_image):
+            raise VmFailure("overlay_base_mismatch")
+
+    def _lookup_domain(self):
+        try:
+            return self.connection.lookupByName(self.name)
+        except libvirt.libvirtError as error:
+            if error.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN:
+                return None
+            raise VmFailure("libvirt_domain_lookup_failed") from None
+
+    def _lookup_domain_by_uuid(self):
+        try:
+            return self.connection.lookupByUUIDString(self.identifier)
+        except libvirt.libvirtError as error:
+            if error.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN:
+                return None
+            raise VmFailure("libvirt_domain_lookup_failed") from None
+
+    def _verify_no_other_domain_uses_files(self, overlay, nvram):
+        try:
+            domains = self.connection.listAllDomains(0)
+        except Exception:
+            raise VmFailure("libvirt_domain_inventory_failed") from None
+        expected_path = os.path.realpath(overlay)
+        expected_nvram = os.path.realpath(nvram) if nvram is not None else None
+        run_directory = os.path.realpath(self.directory)
+        for candidate in domains:
+            candidate_name = candidate.name()
+            candidate_uuid = candidate.UUIDString().lower()
+            owns_domain = candidate_name == self.name and candidate_uuid == self.identifier
+            if (candidate_name == self.name or candidate_uuid == self.identifier) and not owns_domain:
+                raise VmFailure("domain_identity_collision")
+            try:
+                definition = ElementTree.fromstring(candidate.XMLDesc(0))
+            except Exception:
+                raise VmFailure("libvirt_domain_inventory_failed") from None
+            for source in definition.findall("./devices/disk//source"):
+                source_path = source.get("file")
+                if source_path and not owns_domain:
+                    canonical_source = os.path.realpath(source_path)
+                    try:
+                        within_run_directory = (
+                            os.path.commonpath([run_directory, canonical_source]) == run_directory
+                        )
+                    except ValueError:
+                        within_run_directory = False
+                    if canonical_source == expected_path or within_run_directory:
+                        raise VmFailure("overlay_in_use_by_other_domain")
+            nvram_node = definition.find("./os/nvram")
+            if (
+                expected_nvram is not None
+                and nvram_node is not None
+                and nvram_node.text
+                and os.path.realpath(nvram_node.text) == expected_nvram
+                and not owns_domain
+            ):
+                raise VmFailure("nvram_in_use_by_other_domain")
+            for source in definition.findall("./devices/filesystem/source"):
+                source_path = source.get("dir")
+                if source_path and not owns_domain:
+                    canonical_source = os.path.realpath(source_path)
+                    try:
+                        within_run_directory = (
+                            os.path.commonpath([run_directory, canonical_source]) == run_directory
+                        )
+                    except ValueError:
+                        within_run_directory = False
+                    if within_run_directory:
+                        raise VmFailure("run_directory_shared_with_other_domain")
+
+    def _directory_acl_exists(self):
+        try:
+            result = subprocess.run(
+                ["getfacl", "-cp", self.directory],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except Exception:
+            return False
+        prefix = f"user:{self.qemu_user}:"
+        return any(line.startswith(prefix) for line in result.stdout.splitlines())
+
+    def _verify_domain(self, domain, config, overlay, nvram):
+        if domain.name() != self.name or domain.UUIDString().lower() != self.identifier:
+            raise VmFailure("domain_identity_mismatch")
+        if domain.isPersistent() != 0:
+            raise VmFailure("domain_is_not_transient")
+        expected_type = "kvm" if config.get("acceleration") == "kvm" else "qemu"
+        try:
+            definition = ElementTree.fromstring(domain.XMLDesc(0))
+        except Exception:
+            raise VmFailure("domain_definition_invalid") from None
+        if (
+            definition.get("type") != expected_type
+            or definition.findtext("name") != self.name
+            or definition.findtext("uuid", "").lower() != self.identifier
+        ):
+            raise VmFailure("domain_identity_mismatch")
+        devices = definition.find("./devices")
+        if devices is None or devices.findall("filesystem") or devices.findall("hostdev"):
+            raise VmFailure("domain_host_share_detected")
+        disks = definition.findall("./devices/disk")
+        if len(disks) != 1 or disks[0].get("type") != "file" or disks[0].get("device") != "disk":
+            raise VmFailure("domain_disk_layout_mismatch")
+        driver = disks[0].find("driver")
+        source = disks[0].find("source")
+        if (
+            driver is None
+            or driver.get("type") != "qcow2"
+            or source is None
+            or not source.get("file")
+            or os.path.realpath(source.get("file")) != os.path.realpath(overlay)
+        ):
+            raise VmFailure("domain_disk_ownership_mismatch")
+        interfaces = definition.findall("./devices/interface")
+        if len(interfaces) != 1 or interfaces[0].get("type") != "network":
+            raise VmFailure("domain_network_mismatch")
+        network = interfaces[0].find("source")
+        if network is None or network.get("network") != config.get("networkName"):
+            raise VmFailure("domain_network_mismatch")
+        os_node = definition.find("./os")
+        if config.get("arch") == "arm64":
+            loader = None if os_node is None else os_node.find("loader")
+            nvram_node = None if os_node is None else os_node.find("nvram")
+            expected_code = os.path.realpath(config["firmware"]["code"])
+            if (
+                loader is None
+                or loader.get("readonly") != "yes"
+                or loader.text is None
+                or os.path.realpath(loader.text) != expected_code
+                or nvram_node is None
+                or not nvram_node.text
+                or os.path.realpath(nvram_node.text) != os.path.realpath(nvram)
+            ):
+                raise VmFailure("domain_firmware_mismatch")
+        elif os_node is None or os_node.find("nvram") is not None or os_node.find("loader") is not None:
+            raise VmFailure("domain_firmware_mismatch")
+
+    def recover(self, config):
+        self._run_identity(config, require_private=False)
+        self._read_owner(config, missing_ok=True)
+        base = config.get("baseImage")
+        if not isinstance(base, str) or not os.path.isabs(base):
+            raise VmFailure("invalid_base_image")
+        self.overlay = os.path.join(self.directory, self.name + ".qcow2")
+        arm64 = config.get("arch") == "arm64"
+        self.nvram = os.path.join(self.directory, self.name + ".nvram") if arm64 else None
+        owner_path = os.path.join(self.directory, "owner.json")
+        owner_exists = os.path.lexists(owner_path)
+        overlay_exists = self._exists_regular(self.overlay)
+        nvram_exists = self._exists_regular(self.nvram) if self.nvram is not None else False
+
+        self.connection = libvirt.open(config.get("libvirtUri"))
+        if self.connection is None:
+            raise VmFailure("libvirt_unavailable")
+        domain = self._lookup_domain()
+        uuid_domain = self._lookup_domain_by_uuid()
+        if (domain is None) != (uuid_domain is None):
+            raise VmFailure("domain_identity_collision")
+        if domain is not None and uuid_domain is not None:
+            if (
+                domain.name() != uuid_domain.name()
+                or domain.UUIDString().lower() != self.identifier
+                or uuid_domain.UUIDString().lower() != self.identifier
+            ):
+                raise VmFailure("domain_identity_collision")
+        if not owner_exists:
+            if domain is not None or overlay_exists or nvram_exists:
+                raise VmFailure("recovery_ownership_marker_missing")
+            self.connection.close()
+            self.connection = None
+            self.disposed = True
+            return {"recovered": False}
+        self._read_owner(config)
+        if domain is not None and not overlay_exists:
+            raise VmFailure("domain_overlay_missing")
+        self._verify_no_other_domain_uses_files(self.overlay, self.nvram)
+        if domain is not None:
+            if arm64 and not nvram_exists:
+                raise VmFailure("domain_nvram_missing")
+            if not arm64 and os.path.lexists(os.path.join(self.directory, self.name + ".nvram")):
+                raise VmFailure("unexpected_nvram_file")
+            self._verify_domain(domain, config, self.overlay, self.nvram)
+            self.domain = domain
+            if domain.isActive() == 1:
+                domain.destroy()
+            if domain.isActive() == 1:
+                raise VmFailure("domain_destroy_failed")
+            self.domain = None
+        elif not arm64 and os.path.lexists(os.path.join(self.directory, self.name + ".nvram")):
+            raise VmFailure("unexpected_nvram_file")
+
+        if overlay_exists:
+            self._verify_overlay(self.overlay, base)
+        self._verify_no_other_domain_uses_files(self.overlay, self.nvram)
+
+        self.overlay_owned = overlay_exists
+        self.nvram_owned = nvram_exists
+        self.directory_acl_applied = self._directory_acl_exists()
+        recovered = domain is not None or overlay_exists or nvram_exists
+        self._cleanup()
+        os.unlink(owner_path)
+        return {"recovered": recovered}
+
     def _exec(self, command, args, timeout=EXEC_TIMEOUT_SECONDS, capture=False, env=None, input_data=None):
         arguments = {"path": command, "arg": args}
         if capture:
@@ -135,27 +466,11 @@ class LinuxVm:
         return {"name": self.name, "guestRoot": self.guest_root}
 
     def _create(self, config):
-        if not isinstance(config, dict):
-            raise VmFailure("invalid_config")
-        self.name = "ge-" + str(uuid.UUID(config.get("id", "")))
+        self._run_identity(config, require_private=True)
+        self._read_owner(config)
         base = config.get("baseImage")
-        self.directory = config.get("directory")
-        self.guest_root = self._normalized_guest_path(config.get("guestRoot"))
-        self.guest_node = self._normalized_guest_path(config.get("guestNode"))
-        self.qemu_user = config.get("qemuUser")
-        if not isinstance(self.qemu_user, str) or not re.fullmatch(
-            r"[a-z_][a-z0-9_-]{0,31}", self.qemu_user
-        ):
-            raise VmFailure("invalid_qemu_user")
         if not isinstance(base, str) or not os.path.isabs(base):
             raise VmFailure("invalid_base_image")
-        if not isinstance(self.directory, str) or not os.path.isabs(self.directory):
-            raise VmFailure("invalid_run_directory")
-        if os.path.realpath(self.directory) != os.path.abspath(self.directory):
-            raise VmFailure("run_directory_symlinked")
-        info = os.stat(self.directory, follow_symlinks=False)
-        if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.geteuid():
-            raise VmFailure("run_directory_not_private")
         self.directory_acl_applied = True
         self._set_acl(self.directory, f"u:{self.qemu_user}:rwx")
         base = os.path.realpath(base)
@@ -250,6 +565,7 @@ class LinuxVm:
         disk_path = xml.sax.saxutils.escape(self.overlay, {"'": "&apos;", '"': "&quot;"})
         xml = f"""<domain type='{domain_type}'>
   <name>{self.name}</name>
+  <uuid>{self.identifier}</uuid>
   <memory unit='MiB'>{int(config['memoryMiB'])}</memory>
   <currentMemory unit='MiB'>{int(config['memoryMiB'])}</currentMemory>
   <vcpu placement='static'>{int(config['cpus'])}</vcpu>
@@ -502,6 +818,8 @@ def handle(request):
     operation = request.get("op")
     if operation == "create":
         return vm.create(request.get("config"))
+    if operation == "recover":
+        return vm.recover(request.get("config"))
     if operation == "mkdir":
         vm.mkdir(request.get("path"))
         return {"created": True}
@@ -547,7 +865,7 @@ def main():
                 if request.get("op") == "create":
                     created = True
                 emit(identifier, result=result)
-                if request.get("op") == "dispose":
+                if request.get("op") in ("dispose", "recover"):
                     break
                 if STOP_REQUESTED:
                     break
