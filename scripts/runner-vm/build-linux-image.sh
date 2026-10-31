@@ -70,7 +70,7 @@ if [[ "$acceleration" == kvm ]]; then
 fi
 [[ -f "$runtime_archive" && ! -L "$runtime_archive" ]] || fail "the runtime archive must be a regular, non-symlink file."
 
-for command_name in curl sha256sum python3 qemu-img virt-customize virt-inspector virt-resize libguestfs-test-tool; do
+for command_name in curl sha256sum python3 qemu-img virt-customize virt-inspector virt-resize guestfish libguestfs-test-tool; do
   command -v "$command_name" >/dev/null 2>&1 || fail "required command is missing: $command_name."
 done
 
@@ -303,6 +303,9 @@ if system.findtext("arch") != expected_arch:
 device = system.findtext("root")
 if not device or not re.fullmatch(r"/dev/(?:sd[a-z][0-9]+|vd[a-z][0-9]+|nvme[0-9]+n[0-9]+p[0-9]+)", device):
     raise SystemExit("Ubuntu root filesystem is not on a partition")
+filesystem = next((item for item in system.findall("./filesystems/filesystem") if item.get("dev") == device), None)
+if filesystem is None or filesystem.findtext("type") != "ext4":
+    raise SystemExit("Ubuntu root filesystem must be ext4")
 print(device)
 ' "$arch"
 }
@@ -434,7 +437,7 @@ EOF
 chmod 0600 "$provision_script"
 
 run_host_tool qemu-img create -f qcow2 "$staged" 40G >/dev/null
-run_host_tool virt-resize --format qcow2 --unknown-filesystems error \
+run_host_tool virt-resize --format qcow2 --unknown-filesystems ignore \
   --expand "$root_partition" --no-expand-content "$scratch/$ubuntu_file" "$staged"
 resized_root_partition=$(inspect_root_partition "$staged") || fail "could not identify the Ubuntu root partition in the resized image."
 run_host_tool guestfish --rw --format=qcow2 -a "$staged" run : \
