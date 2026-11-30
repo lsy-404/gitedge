@@ -1,19 +1,25 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
+import { onMounted, onUnmounted, ref, useTemplateRef } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRouter } from "vue-router";
 import { FluentButton } from "@platform-kit/fluent/vue";
+import type { SigningProfileMetadata } from "../../../../packages/contracts/src/signing";
 import type { Repository } from "../lib/api";
 import { api, errorMessage } from "../lib/api";
 import NoticeBar from "./NoticeBar.vue";
 import StatusState from "./StatusState.vue";
 import AccountRunnerAccess from "./AccountRunnerAccess.vue";
 import AccountRunnerSigningProfiles from "./AccountRunnerSigningProfiles.vue";
+import SigningAppleTeam from "./SigningAppleTeam.vue";
+import SigningApplications from "./SigningApplications.vue";
+import SigningTrustedSources from "./SigningTrustedSources.vue";
 
 const { t } = useI18n();
 const router = useRouter();
 const emit = defineEmits<{ loaded: [repository: Repository | null] }>();
 const repository = ref<Repository | null>(null);
+const profileList = useTemplateRef("profileList");
+const profiles = ref<SigningProfileMetadata[]>([]);
 const loading = ref(true);
 const creating = ref(false);
 const error = ref("");
@@ -128,7 +134,14 @@ onUnmounted(() => {
     </section>
     <template v-if="repository">
       <AccountRunnerAccess :repository-id="repository.id" />
-      <AccountRunnerSigningProfiles :repository-id="repository.id" />
+      <SigningApplications :repository-id="repository.id" @decided="profileList?.refresh()" />
+      <AccountRunnerSigningProfiles
+        ref="profileList"
+        :repository-id="repository.id"
+        @loaded="profiles = $event"
+      />
+      <SigningTrustedSources :repository-id="repository.id" />
+      <SigningAppleTeam :repository-id="repository.id" :profiles="profiles" />
     </template>
   </div>
 </template>

@@ -16,6 +16,7 @@ import {
   getSigningCredentialStatus,
   installSigningCredentials,
   listSigningProfiles,
+  readCredentialFile,
   removeSigningCredentials,
 } from "../lib/runnerSigning";
 import { useReauthRetry } from "../lib/reauth";
@@ -24,6 +25,7 @@ import NoticeBar from "./NoticeBar.vue";
 import ReauthPrompt from "./ReauthPrompt.vue";
 
 const props = defineProps<{ repositoryId: string }>();
+const emit = defineEmits<{ loaded: [profiles: SigningProfileMetadata[]] }>();
 const { t, d } = useI18n();
 const reauth = useReauthRetry();
 const profileName = ref("");
@@ -102,15 +104,12 @@ async function installWindows(profile: SigningProfileMetadata): Promise<void> {
   await operation();
 }
 
-function isCredentialObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 async function refresh(): Promise<void> {
   loading.value = true;
   error.value = "";
   try {
     profiles.value = await listSigningProfiles(props.repositoryId);
+    emit("loaded", profiles.value);
     const next = new Map<string, SigningCredentialStatus>();
     await Promise.all(
       profiles.value.flatMap((profile) =>
@@ -161,15 +160,11 @@ async function install(
   if (!(input instanceof HTMLInputElement)) return;
   const file = input.files?.[0];
   input.value = "";
-  if (!file || file.size > 64 * 1024) {
-    error.value = t("runnerSigningCredentialsFileInvalid");
-    return;
-  }
+  if (!file) return;
   let credentials: unknown;
   try {
-    credentials = JSON.parse(await file.text());
-    if (!isCredentialObject(credentials)) throw new Error("invalid_credentials");
-    const values = credentials;
+    const values = await readCredentialFile(file);
+    credentials = values;
     if (platform === "windows") credentials = windowsCredentialsSchema.parse(values);
     else if (platform === "android") credentials = androidCredentialsSchema.parse(values);
   } catch {
@@ -229,6 +224,7 @@ function statusFor(
   return statuses.value.get(statusKey(profile.name, platform));
 }
 
+defineExpose({ refresh });
 onMounted(() => void refresh());
 </script>
 
@@ -275,7 +271,9 @@ onMounted(() => void refresh());
               ? t("runnerSigningCredentialConfigured")
               : t("runnerSigningCredentialMissing"),
           })
-        }}
+        }}<template v-if="statusFor(profile, profile.platform)?.source === 'team'">
+          · {{ t("runnerSigningCredentialTeam") }}</template
+        >
         <span v-if="statusFor(profile, profile.platform)?.updatedAt">
           · {{ d(new Date(statusFor(profile, profile.platform)!.updatedAt!), "long") }}</span
         >

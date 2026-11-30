@@ -57,3 +57,27 @@ export async function removeSigningSourceCredential(
 ): Promise<SigningSourceCredentialStatus> {
   return api.removeSigningSourceCredential(repositoryId);
 }
+
+const MAX_CREDENTIAL_FILE_BYTES = 64 * 1024;
+
+/** Reads a credential file chosen by the user; throws when it is too large or not a JSON object. */
+export async function readCredentialFile(file: File): Promise<Record<string, unknown>> {
+  if (file.size > MAX_CREDENTIAL_FILE_BYTES) throw new Error("credentials_file_too_large");
+  const value: unknown = JSON.parse(await file.text());
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new Error("invalid_credentials");
+  return Object.fromEntries(Object.entries(value));
+}
+
+export function readFileBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result;
+      if (typeof result === "string") resolve(result.slice(result.indexOf(",") + 1));
+      else reject(new Error("file_unreadable"));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("file_unreadable"));
+    reader.readAsDataURL(file);
+  });
+}

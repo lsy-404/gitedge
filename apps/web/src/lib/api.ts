@@ -83,6 +83,11 @@ import type {
   SigningCredentialPlatform,
   SigningSourceCredentialStatus,
   SigningProfileMetadata,
+  SigningTrustedSources,
+  SigningAppleTeamSettings,
+  SigningAppleTeamStatus,
+  SigningAppleCredentialKind,
+  SigningApplicationEntry,
 } from "../../../../packages/contracts/src/signing";
 import type { PagesSettings, UpdatePagesInput } from "../../../../packages/contracts/src/pages";
 import type {
@@ -394,6 +399,10 @@ export function errorMessage(
     if (cause.status === 429) return t("rateLimited");
   }
   return t(fallbackKey);
+}
+
+function signingPath(path: string, repositoryId: string): string {
+  return `/api/actions/signing${path}?repositoryId=${encodeURIComponent(repositoryId)}`;
 }
 
 /** Invite an existing user by username, or anyone through a one-time link bound to an email. */
@@ -803,6 +812,63 @@ export const api = {
     request<SigningSourceCredentialStatus>(
       `/api/actions/signing/source-credential?repositoryId=${encodeURIComponent(repositoryId)}`,
       { method: "DELETE" }
+    ),
+  signingTrustedSources: (repositoryId: string, signal?: AbortSignal) =>
+    request<SigningTrustedSources>(signingPath("/trusted-sources", repositoryId), { signal }),
+  addSigningTrustedSource: (repositoryId: string, fullName: string) =>
+    request<SigningTrustedSources>(signingPath("/trusted-sources", repositoryId), {
+      method: "POST",
+      body: JSON.stringify({ fullName }),
+    }),
+  removeSigningTrustedSource: (repositoryId: string, githubRepositoryId: string) =>
+    request<SigningTrustedSources>(signingPath("/trusted-sources", repositoryId), {
+      method: "DELETE",
+      body: JSON.stringify({ githubRepositoryId }),
+    }),
+  signingAppleTeam: (repositoryId: string, signal?: AbortSignal) =>
+    request<SigningAppleTeamStatus>(signingPath("/apple-team", repositoryId), { signal }),
+  saveSigningAppleTeam: (repositoryId: string, settings: SigningAppleTeamSettings) =>
+    request<SigningAppleTeamStatus>(signingPath("/apple-team", repositoryId), {
+      method: "POST",
+      body: JSON.stringify(settings),
+    }),
+  installSigningAppleCredentials: (
+    repositoryId: string,
+    kind: SigningAppleCredentialKind,
+    credentials: unknown
+  ) =>
+    request<SigningAppleTeamStatus>(signingPath("/apple-team/credentials", repositoryId), {
+      method: "POST",
+      body: JSON.stringify({ kind, credentials }),
+    }),
+  removeSigningAppleCredentials: (repositoryId: string, kind: SigningAppleCredentialKind) =>
+    request<SigningAppleTeamStatus>(signingPath("/apple-team/credentials", repositoryId), {
+      method: "DELETE",
+      body: JSON.stringify({ kind }),
+    }),
+  installSigningAppleProfile: (repositoryId: string, bundleId: string, profile: string) =>
+    request<SigningAppleTeamStatus>(signingPath("/apple-team/profiles", repositoryId), {
+      method: "POST",
+      body: JSON.stringify({ profiles: { [bundleId]: profile } }),
+    }),
+  removeSigningAppleProfile: (repositoryId: string, bundleId: string) =>
+    request<SigningAppleTeamStatus>(signingPath("/apple-team/profiles", repositoryId), {
+      method: "DELETE",
+      body: JSON.stringify({ bundleId }),
+    }),
+  signingApplications: (repositoryId: string, signal?: AbortSignal) =>
+    request<{ applications: SigningApplicationEntry[] }>(
+      signingPath("/applications", repositoryId),
+      { signal }
+    ),
+  decideSigningApplication: (
+    repositoryId: string,
+    id: string,
+    action: "approve" | "reject" | "provision"
+  ) =>
+    request<{ application: SigningApplicationEntry }>(
+      signingPath(`/applications/${encodeURIComponent(id)}/${action}`, repositoryId),
+      { method: "POST" }
     ),
   accountRunner: (signal?: AbortSignal) =>
     request<{ repository: Repository | null }>("/api/forge/account-runner", { signal }),
