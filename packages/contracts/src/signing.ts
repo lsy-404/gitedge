@@ -78,7 +78,7 @@ const SigningSourceRepositorySchema = z
     }
   });
 
-const SigningMacosRecipeSchema = z
+export const SigningMacosRecipeSchema = z
   .object({
     bundle_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/),
     bundle_name: z.string().min(1).max(255),
@@ -111,7 +111,7 @@ const SigningWindowsRecipeSchema = z.union([
   z.object({ ...SigningWindowsTargetShape, installer: z.literal("none") }).strict(),
 ]);
 
-const SigningIosRecipeSchema = z
+export const SigningIosRecipeSchema = z
   .object({
     bundle_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/),
     architecture: z.literal("arm64"),
@@ -229,6 +229,7 @@ export const SigningCredentialStatusSchema = z
     platform: SigningCredentialPlatformSchema,
     configured: z.boolean(),
     updatedAt: z.number().int().positive().nullable(),
+    source: z.enum(["profile", "team"]).nullable(),
   })
   .strict();
 export type SigningCredentialStatus = z.infer<typeof SigningCredentialStatusSchema>;
@@ -351,3 +352,197 @@ export const SigningReconcileDispatchSchema = z
   })
   .strict();
 export type SigningReconcileDispatch = z.infer<typeof SigningReconcileDispatchSchema>;
+
+const profileName = /^[a-z][a-z0-9-]{0,63}$/;
+const bundleIdentifier = /^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/;
+const githubNumericId = /^[1-9]\d*$/;
+const githubFullName = /^[\w.-]+\/[\w.-]+$/;
+const signingWorkflowPath = /^\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/;
+
+export const SigningTrustedSourcesSchema = z
+  .object({
+    own: z
+      .object({
+        login: z.string().min(1).max(100).nullable(),
+        githubUserId: z.string().regex(githubNumericId),
+      })
+      .strict()
+      .nullable(),
+    repositories: z
+      .array(
+        z
+          .object({
+            githubRepositoryId: z.string().regex(githubNumericId),
+            fullName: z.string().regex(githubFullName),
+            addedAt: z.number().int().positive(),
+          })
+          .strict()
+      )
+      .max(64),
+  })
+  .strict();
+export type SigningTrustedSources = z.infer<typeof SigningTrustedSourcesSchema>;
+export const SigningTrustedSourceAddSchema = z
+  .object({ fullName: z.string().regex(githubFullName).max(200) })
+  .strict();
+export const SigningTrustedSourceRemoveSchema = z
+  .object({ githubRepositoryId: z.string().regex(githubNumericId) })
+  .strict();
+
+const SigningAppleWorkflowSchema = z
+  .object({
+    workflowPath: z.string().regex(signingWorkflowPath),
+    workflowOid: z.string().regex(/^[0-9a-f]{40}$/),
+    timeoutMinutes: z.number().int().min(1).max(360),
+  })
+  .strict();
+export const SigningAppleTeamSettingsSchema = z
+  .object({
+    teamId: z.string().regex(/^[A-Z0-9]{10}$/),
+    ios: SigningAppleWorkflowSchema.optional(),
+    macos: SigningAppleWorkflowSchema.optional(),
+  })
+  .strict();
+export type SigningAppleTeamSettings = z.infer<typeof SigningAppleTeamSettingsSchema>;
+
+export const SIGNING_APPLE_CREDENTIAL_KINDS = [
+  "apple-development",
+  "apple-developer-id",
+  "apple-connect",
+] as const;
+export const SigningAppleCredentialKindSchema = z.enum(SIGNING_APPLE_CREDENTIAL_KINDS);
+export type SigningAppleCredentialKind = z.infer<typeof SigningAppleCredentialKindSchema>;
+
+export const SigningAppleTeamStatusSchema = z
+  .object({
+    settings: SigningAppleTeamSettingsSchema.nullable(),
+    credentials: z
+      .array(
+        z
+          .object({
+            kind: SigningAppleCredentialKindSchema,
+            configured: z.boolean(),
+            updatedAt: z.number().int().positive().nullable(),
+          })
+          .strict()
+      )
+      .length(SIGNING_APPLE_CREDENTIAL_KINDS.length),
+    profiles: z
+      .array(
+        z
+          .object({
+            bundleId: z.string().regex(bundleIdentifier),
+            source: z.enum(["connect", "upload"]),
+            expiresAt: z.number().int().positive().nullable(),
+            updatedAt: z.number().int().positive(),
+          })
+          .strict()
+      )
+      .max(256),
+  })
+  .strict();
+export type SigningAppleTeamStatus = z.infer<typeof SigningAppleTeamStatusSchema>;
+
+export const SigningApplicationPlatformSchema = z.enum(["ios", "macos"]);
+export type SigningApplicationPlatform = z.infer<typeof SigningApplicationPlatformSchema>;
+
+export const SigningApplicationBundleSchema = z
+  .object({
+    identifier: z.string().regex(bundleIdentifier),
+    name: z.string().min(1).max(64),
+    capabilities: z.array(z.string().regex(/^[A-Z][A-Z0-9_]{1,63}$/)).max(16),
+  })
+  .strict();
+export type SigningApplicationBundle = z.infer<typeof SigningApplicationBundleSchema>;
+
+// Events whose actor is someone with write access to the source repository.
+export const SIGNING_APPLICATION_EVENTS = ["push", "workflow_dispatch"] as const;
+
+/** What a source repository declares about itself; the source identity comes from its run, never from this body. */
+export const SigningApplicationSchema = z
+  .object({
+    name: z.string().regex(profileName),
+    platform: SigningApplicationPlatformSchema,
+    artifactName: z.string().min(1).max(100),
+    events: z
+      .array(z.enum(SIGNING_APPLICATION_EVENTS))
+      .min(1)
+      .max(SIGNING_APPLICATION_EVENTS.length),
+    releaseTagPattern: z
+      .string()
+      .max(100)
+      .regex(/^\^.*\$$/)
+      .optional(),
+    maxArtifactBytes: z.number().int().positive().max(SIGNING_MAX_ARCHIVE_BYTES),
+    ios: SigningIosRecipeSchema.optional(),
+    macos: SigningMacosRecipeSchema.optional(),
+    bundles: z.array(SigningApplicationBundleSchema).min(1).max(9).optional(),
+  })
+  .strict()
+  .superRefine((application, context) => {
+    const issue = (message: string) => context.addIssue({ code: "custom", message });
+    if (Boolean(application.ios) !== (application.platform === "ios"))
+      issue("signing_application_recipe_mismatch");
+    if (Boolean(application.macos) !== (application.platform === "macos"))
+      issue("signing_application_recipe_mismatch");
+    if (application.releaseTagPattern) {
+      try {
+        new RegExp(application.releaseTagPattern);
+      } catch {
+        issue("signing_release_tag_pattern_invalid");
+      }
+      if (!application.events.includes("push")) issue("signing_application_release_event");
+    }
+    if (application.bundles) {
+      const app = application.ios?.bundle_id;
+      const identifiers = application.bundles.map((bundle) => bundle.identifier);
+      if (
+        !app ||
+        identifiers[0] !== app ||
+        identifiers.slice(1).some((identifier) => !identifier.startsWith(`${app}.`)) ||
+        new Set(identifiers).size !== identifiers.length
+      )
+        issue("signing_application_bundles_invalid");
+    }
+  });
+export type SigningApplication = z.infer<typeof SigningApplicationSchema>;
+
+export const SigningApplicationStateSchema = z.enum([
+  "pending",
+  "approved",
+  "rejected",
+  "superseded",
+]);
+export type SigningApplicationState = z.infer<typeof SigningApplicationStateSchema>;
+
+export const SigningApplicationEntrySchema = z
+  .object({
+    id: z.uuid(),
+    state: SigningApplicationStateSchema,
+    trust: z.enum(["own", "authorized"]),
+    application: SigningApplicationSchema,
+    source: z
+      .object({
+        repositoryId: z.string().regex(githubNumericId),
+        fullName: z.string().regex(githubFullName),
+        workflowPath: z.string().regex(/^\.github\/workflows\/[\w.-]+\.ya?ml$/),
+        actorIds: z.array(z.number().int().positive()).min(1).max(32),
+        refs: z.array(z.string().min(1).max(256)).min(1).max(32),
+      })
+      .strict(),
+    createdAt: z.number().int().positive(),
+    decidedAt: z.number().int().positive().nullable(),
+    profileRevision: z
+      .string()
+      .regex(/^[0-9a-f]{40}$/)
+      .nullable(),
+    provision: z
+      .object({
+        state: z.enum(["skipped", "succeeded", "failed"]),
+        detail: z.string().max(500),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+export type SigningApplicationEntry = z.infer<typeof SigningApplicationEntrySchema>;

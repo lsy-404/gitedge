@@ -170,6 +170,11 @@ function credentialsFor(
   return null;
 }
 
+/** Base64 DER of the leaf certificate in a PKCS#12 bundle. */
+export function pkcs12LeafCertificate(p12: string, password: string): string {
+  return bytesToBase64(parsePkcs12(p12, [password]).chain[0]!);
+}
+
 /** Decrypts the profile's stored credentials and imports their private key as non-extractable. */
 export async function loadRemoteSigningKey(
   env: SigningEnv,
@@ -177,15 +182,9 @@ export async function loadRemoteSigningKey(
   profile: SigningProfile
 ): Promise<RemoteSigningKey | null> {
   if (profile.platform === "windows") return null;
-  const row = await storedCredentialRow(
-    env,
-    context.ownerId,
-    context.repositoryId,
-    profile.revision,
-    profile.platform
-  );
+  const row = await storedCredentialRow(env, context.ownerId, context.repositoryId, profile);
   if (!row) return null;
-  const id = `${context.ownerId}/${context.repositoryId}/${profile.revision}/${profile.platform}/${row.updatedAt}`;
+  const id = `${context.ownerId}/${context.repositoryId}/${profile.revision}/${profile.platform}/${row.source}/${row.updatedAt}`;
   let loaded = cache.get(id);
   if (!loaded) {
     loaded = (async () => {

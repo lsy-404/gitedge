@@ -749,6 +749,7 @@ export async function handleGatewayRequest(request: Request, env: GatewayEnv): P
       prefix === "/api/actions" &&
       (((request.method === "POST" || request.method === "GET") &&
         url.pathname === "/api/actions/signing/requests") ||
+        (request.method === "POST" && url.pathname === "/api/actions/signing/applications") ||
         ((request.method === "GET" ||
           request.method === "PUT" ||
           request.method === "POST" ||

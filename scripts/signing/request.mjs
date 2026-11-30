@@ -9,6 +9,8 @@ import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   SIGNING_MAX_ARCHIVE_BYTES,
+  SigningApplicationEntrySchema,
+  SigningApplicationSchema,
   SigningRequestSchema,
   SigningRetryInputSchema,
   SigningSubmissionSchema,
@@ -84,15 +86,23 @@ export function signingRequestClient({
     return url;
   };
   const headers = () => ({ Authorization: `Bearer ${token}` });
-  async function json(url, init) {
+  async function json(url, init, { withCode = false } = {}) {
     const response = await fetcher(url, {
       ...init,
       redirect: "error",
       signal: AbortSignal.timeout(120_000),
     });
     if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error(`Signing request failed (HTTP ${response.status}).`);
+      let code = "";
+      if (withCode) {
+        const failure = await readJsonLimited(response, 65_536);
+        if (
+          typeof failure?.error?.code === "string" &&
+          /^[a-z0-9_]{1,64}$/.test(failure.error.code)
+        )
+          code = ` ${failure.error.code}`;
+      } else await response.body?.cancel();
+      throw new Error(`Signing request failed (HTTP ${response.status}${code}).`);
     }
     const value = await readJsonLimited(response, 65_536);
     if (!value || typeof value !== "object")
@@ -104,6 +114,33 @@ export function signingRequestClient({
     return id;
   }
   return {
+    async apply(raw) {
+      const input = SigningApplicationSchema.parse(raw);
+      const identity = await sourceIdentity();
+      if (
+        typeof identity !== "string" ||
+        !identity ||
+        identity.length > 16_384 ||
+        /\s/.test(identity)
+      )
+        throw new Error("A GitHub source identity is required.");
+      const url = new URL("/api/actions/signing/applications", base);
+      url.searchParams.set("repositoryId", repositoryId);
+      const result = await json(
+        url,
+        {
+          method: "POST",
+          headers: {
+            ...headers(),
+            "Content-Type": "application/json",
+            "X-Run-Identity": identity,
+          },
+          body: JSON.stringify(input),
+        },
+        { withCode: true }
+      );
+      return SigningApplicationEntrySchema.parse(result.application);
+    },
     async submit(raw, idempotencyKey, sourcePath) {
       const input = SigningSubmissionSchema.parse(raw);
       if (!/^[A-Za-z0-9_.-]{16,128}$/.test(idempotencyKey))
@@ -266,6 +303,19 @@ export async function main(args = process.argv.slice(2)) {
       values["idempotency-key"],
       values.source
     );
+  } else if (command === "apply") {
+    const info = await stat(values.input);
+    if (!info.isFile() || info.size > 16_384)
+      throw new Error("Signing application exceeds its limit.");
+    const application = await client.apply(JSON.parse(await readFile(values.input, "utf8")));
+    process.stdout.write(`${JSON.stringify(application)}\n`);
+    if (application.state === "pending")
+      throw new Error(
+        "Signing application is waiting for the owner's approval in the signing panel."
+      );
+    if (application.state !== "approved")
+      throw new Error(`Signing application was ${application.state}.`);
+    return;
   } else if (command === "retry") {
     state = await client.retry(values.request, values.run);
   } else if (["status", "download", "wait"].includes(command)) {
@@ -285,7 +335,7 @@ export async function main(args = process.argv.slice(2)) {
     if ((command === "download" || command === "wait") && values.output)
       await client.download(state, values.output);
     else if (command === "download") throw new Error("An output path is required.");
-  } else throw new Error("Use submit, status, retry, wait or download.");
+  } else throw new Error("Use apply, submit, status, retry, wait or download.");
   process.stdout.write(`${JSON.stringify(state)}\n`);
 }
 

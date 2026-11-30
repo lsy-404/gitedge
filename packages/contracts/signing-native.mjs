@@ -279,6 +279,15 @@ export const iosCredentialsSchema = z
   })
   .strict();
 
+export const iosDevelopmentCredentialsSchema = z
+  .object({
+    certificate_p12: base64.max(40_000),
+    certificate_password: z.string().min(1).max(512),
+  })
+  .strict();
+
+export const provisioningProfileSchema = base64.max(200_000);
+
 export const iosProfilesUpdateSchema = z
   .object({
     provisioning_profile: base64.max(200_000).optional(),

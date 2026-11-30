@@ -7,18 +7,23 @@ import {
   SigningSourceCredentialSchema,
   SigningSourceCredentialStatusSchema,
   SigningCredentialPlatformSchema,
+  SigningAppleTeamSettingsSchema,
   type SigningMachineContext,
   type SigningPlatform,
   type SigningProfile,
   type SigningSubmission,
   type SigningCredentialPlatform,
+  type SigningAppleCredentialKind,
+  type SigningAppleTeamSettings,
 } from "../../../../packages/contracts/src/signing";
 import {
   archiveDigest,
   credentialsSchema as macosCredentialsSchema,
   windowsCredentialsSchema,
   iosCredentialsSchema,
+  iosDevelopmentCredentialsSchema,
   iosProfilesUpdateSchema,
+  notarizationCredentialsSchema,
   androidCredentialsSchema,
   macosVerificationSchema,
   windowsVerificationSchema,
@@ -32,6 +37,7 @@ import { parseDocument } from "yaml";
 import { z } from "zod";
 import type { SigningEnv, SigningExecutionHooks, SourceVerification } from "./types";
 import { validateSingleSigningJob } from "../runner-workflow";
+import { createLogger } from "../../../../src/worker/common/logger";
 import { readJsonLimited } from "../../../../src/worker/common/readText";
 import {
   base64ToBytes,
@@ -47,7 +53,7 @@ const githubOidcIssuer = "https://token.actions.githubusercontent.com";
 const githubOidcKeys = createRemoteJWKSet(new URL(`${githubOidcIssuer}/.well-known/jwks`), {
   timeoutDuration: 5000,
 });
-const digest = (bytes: Uint8Array) =>
+export const digest = (bytes: Uint8Array) =>
   crypto.subtle
     .digest("SHA-256", new Uint8Array(bytes).buffer)
     .then(
@@ -55,7 +61,7 @@ const digest = (bytes: Uint8Array) =>
         `sha256:${Array.from(new Uint8Array(value), (b) => b.toString(16).padStart(2, "0")).join("")}`
     );
 
-async function readProfile(
+export async function readProfile(
   env: SigningEnv,
   ownerId: string,
   repositoryId: string,
@@ -83,7 +89,7 @@ async function readProfile(
   }
 }
 
-async function githubJson(token: string, path: string): Promise<unknown> {
+export async function githubJson(token: string, path: string): Promise<unknown> {
   const response = await fetch(`https://api.github.com${path}`, {
     headers: {
       Authorization: `Bearer ${token}`,
@@ -102,7 +108,7 @@ async function githubJson(token: string, path: string): Promise<unknown> {
   return body;
 }
 
-const githubRunSchema = z
+export const githubRunSchema = z
   .object({
     repository: z.object({ id: z.number().int().positive() }).passthrough(),
     head_sha: z.string().regex(/^[a-f0-9]{40}$/),
@@ -132,6 +138,31 @@ const sourceRejected = (reason: string, detail?: string): SourceVerification => 
   ...(detail ? { detail } : {}),
 });
 
+/** Verifies a GitHub Actions OIDC token; `detail` names the failure without echoing token content. */
+export async function verifyGitHubOidcToken(
+  token: string,
+  audience: string
+): Promise<{ ok: true; payload: unknown } | { ok: false; detail: string; unavailable: boolean }> {
+  try {
+    const { payload } = await jwtVerify(token, githubOidcKeys, {
+      issuer: githubOidcIssuer,
+      audience,
+      algorithms: ["RS256"],
+      clockTolerance: 30,
+    });
+    return { ok: true, payload };
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    const claim = (error as { claim?: unknown }).claim;
+    const parts = [typeof code === "string" ? code : "unknown"];
+    if (typeof claim === "string") parts.push(claim);
+    // A key-set timeout, a failed key-set fetch or a non-JOSE error says nothing about the token itself.
+    const unavailable =
+      code === undefined || code === "ERR_JWKS_TIMEOUT" || code === "ERR_JOSE_GENERIC";
+    return { ok: false, detail: parts.join(":"), unavailable };
+  }
+}
+
 async function verifyGitHubRunIdentity(
   token: string,
   audience: string,
@@ -141,21 +172,9 @@ async function verifyGitHubRunIdentity(
   ref: string,
   eventName: string
 ): Promise<SourceVerification> {
-  let payload: unknown;
-  try {
-    ({ payload } = await jwtVerify(token, githubOidcKeys, {
-      issuer: githubOidcIssuer,
-      audience,
-      algorithms: ["RS256"],
-      clockTolerance: 30,
-    }));
-  } catch (error) {
-    const code = (error as { code?: unknown }).code;
-    const claim = (error as { claim?: unknown }).claim;
-    const parts = [typeof code === "string" ? code : "unknown"];
-    if (typeof claim === "string") parts.push(claim);
-    return sourceRejected("run_identity_invalid", parts.join(":"));
-  }
+  const verified = await verifyGitHubOidcToken(token, audience);
+  if (!verified.ok) return sourceRejected("run_identity_invalid", verified.detail);
+  const payload = verified.payload;
   const claims = githubRunIdentitySchema.safeParse(payload);
   if (!claims.success) return sourceRejected("run_identity_invalid", "claims_schema");
   const workflowRef = `${repo.fullName}/${repo.workflowPath}@${ref}`;
@@ -449,6 +468,12 @@ function credentialSchema(platform: string): (value: unknown) => Record<string, 
   return (value) => windowsCredentialsSchema.parse(value);
 }
 
+export const teamCredentialSchemas = {
+  "apple-development": iosDevelopmentCredentialsSchema,
+  "apple-developer-id": macosCredentialsSchema,
+  "apple-connect": notarizationCredentialsSchema,
+} satisfies Record<SigningAppleCredentialKind, z.ZodType>;
+
 export async function installSigningCredentials(
   env: SigningEnv,
   ownerId: string,
@@ -465,27 +490,22 @@ export async function installSigningCredentials(
     // Profiles are not secret, so they can be replaced without resubmitting the certificate.
     const update = iosProfilesUpdateSchema.safeParse(value);
     if (update.success) {
-      const stored = await storedPlatformCredentials(
+      const stored = await profileCredentialRow(
         env,
         ownerId,
         repositoryId,
         profile.revision,
         "ios"
       );
-      if (stored) input = { ...stored, ...update.data };
+      if (stored) input = { ...(await stored.credentials().catch(() => null)), ...update.data };
     }
   }
   const safeValue = credentialSchema(platform)(input);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const aad = new TextEncoder().encode(
+  const envelope = await sealEnvelope(
+    env,
+    safeValue,
     `${ownerId}:${repositoryId}:${profile.revision}:${platform}`
   );
-  const ciphertext = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv, additionalData: aad },
-    await credentialKey(env.SIGNING_ENCRYPTION_KEY),
-    new TextEncoder().encode(JSON.stringify(safeValue))
-  );
-  const envelope = `${bytesToBase64(iv)}.${bytesToBase64(new Uint8Array(ciphertext))}`;
   await env.DB.prepare(
     `INSERT INTO actions_signing_credentials(owner_id,repository_id,profile_revision,platform,ciphertext,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(owner_id,repository_id,profile_revision,platform) DO UPDATE SET ciphertext=excluded.ciphertext,updated_at=excluded.updated_at`
   )
@@ -510,8 +530,13 @@ export async function removeSigningCredentials(
     .run();
 }
 
-// A rejected token (401) throws; any other failure leaves the login unknown.
-async function githubTokenLogin(token: string): Promise<string | null> {
+interface GitHubAccount {
+  readonly id: string;
+  readonly login: string | null;
+}
+
+// A rejected token (401) throws; any other failure leaves the account unknown.
+async function githubTokenAccount(token: string): Promise<GitHubAccount | null> {
   let response: Response;
   try {
     response = await fetch("https://api.github.com/user", {
@@ -535,8 +560,13 @@ async function githubTokenLogin(token: string): Promise<string | null> {
     return null;
   }
   try {
-    const login = ((await response.json()) as { login?: unknown }).login;
-    return typeof login === "string" && login.length > 0 && login.length <= 100 ? login : null;
+    const body = (await response.json()) as { id?: unknown; login?: unknown };
+    const login = body.login;
+    if (typeof body.id !== "number" || !Number.isSafeInteger(body.id) || body.id < 1) return null;
+    return {
+      id: String(body.id),
+      login: typeof login === "string" && login.length > 0 && login.length <= 100 ? login : null,
+    };
   } catch {
     return null;
   }
@@ -549,7 +579,7 @@ export async function installSigningSourceCredential(
   value: unknown
 ): Promise<void> {
   const sourceToken = SigningSourceCredentialSchema.parse(value).token;
-  const login = await githubTokenLogin(sourceToken);
+  const account = await githubTokenAccount(sourceToken);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const aad = new TextEncoder().encode(`${ownerId}:${repositoryId}:github-source`);
   const encrypted = await crypto.subtle.encrypt(
@@ -559,9 +589,9 @@ export async function installSigningSourceCredential(
   );
   const envelope = `${bytesToBase64(iv)}.${bytesToBase64(new Uint8Array(encrypted))}`;
   await env.DB.prepare(
-    `INSERT INTO actions_signing_source_token(owner_id,repository_id,ciphertext,github_login,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(owner_id,repository_id) DO UPDATE SET ciphertext=excluded.ciphertext,github_login=excluded.github_login,updated_at=excluded.updated_at`
+    `INSERT INTO actions_signing_source_token(owner_id,repository_id,ciphertext,github_login,github_user_id,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(owner_id,repository_id) DO UPDATE SET ciphertext=excluded.ciphertext,github_login=excluded.github_login,github_user_id=excluded.github_user_id,updated_at=excluded.updated_at`
   )
-    .bind(ownerId, repositoryId, envelope, login, Date.now())
+    .bind(ownerId, repositoryId, envelope, account?.login ?? null, account?.id ?? null, Date.now())
     .run();
 }
 
@@ -577,33 +607,47 @@ export async function removeSigningSourceCredential(
     .run();
 }
 
+/** Reads the saved source token's GitHub account, learning it once for tokens saved before it was recorded. */
+export async function sourceTokenAccount(
+  env: SigningEnv,
+  ownerId: string,
+  repositoryId: string
+): Promise<{
+  configured: boolean;
+  updatedAt: number | null;
+  login: string | null;
+  githubUserId: string | null;
+}> {
+  const row = await env.DB.prepare(
+    `SELECT updated_at,github_login,github_user_id FROM actions_signing_source_token WHERE owner_id=? AND repository_id=?`
+  )
+    .bind(ownerId, repositoryId)
+    .first<{ updated_at: number; github_login: string | null; github_user_id: string | null }>();
+  let login = row?.github_login ?? null;
+  let githubUserId = row?.github_user_id ?? null;
+  if (row && (login === null || githubUserId === null)) {
+    const token = await storedSourceCredential(env, ownerId, repositoryId);
+    const account = token ? await githubTokenAccount(token).catch(() => null) : null;
+    if (account) {
+      login ??= account.login;
+      githubUserId ??= account.id;
+      await env.DB.prepare(
+        `UPDATE actions_signing_source_token SET github_login=COALESCE(github_login,?),github_user_id=COALESCE(github_user_id,?) WHERE owner_id=? AND repository_id=? AND updated_at=?`
+      )
+        .bind(login, githubUserId, ownerId, repositoryId, row.updated_at)
+        .run();
+    }
+  }
+  return { configured: Boolean(row), updatedAt: row?.updated_at ?? null, login, githubUserId };
+}
+
 export async function signingSourceCredentialStatus(
   env: SigningEnv,
   ownerId: string,
   repositoryId: string
 ) {
-  const row = await env.DB.prepare(
-    `SELECT updated_at,github_login FROM actions_signing_source_token WHERE owner_id=? AND repository_id=?`
-  )
-    .bind(ownerId, repositoryId)
-    .first<{ updated_at: number; github_login: string | null }>();
-  let login = row?.github_login ?? null;
-  if (row && login === null) {
-    // Tokens saved before the account was recorded learn it on the next read.
-    const token = await storedSourceCredential(env, ownerId, repositoryId);
-    login = token ? await githubTokenLogin(token).catch(() => null) : null;
-    if (login)
-      await env.DB.prepare(
-        `UPDATE actions_signing_source_token SET github_login=? WHERE owner_id=? AND repository_id=? AND github_login IS NULL`
-      )
-        .bind(login, ownerId, repositoryId)
-        .run();
-  }
-  return SigningSourceCredentialStatusSchema.parse({
-    configured: Boolean(row),
-    updatedAt: row?.updated_at ?? null,
-    login,
-  });
+  const { configured, updatedAt, login } = await sourceTokenAccount(env, ownerId, repositoryId);
+  return SigningSourceCredentialStatusSchema.parse({ configured, updatedAt, login });
 }
 
 export async function listApprovedProfiles(env: SigningEnv, ownerId: string, repositoryId: string) {
@@ -643,18 +687,62 @@ export async function signingCredentialStatus(
   if (!profile) return null;
   const platform = SigningCredentialPlatformSchema.parse(kind ?? profile.platform);
   if (platform !== profile.platform) return null;
-  const row = await env.DB.prepare(
-    `SELECT updated_at FROM actions_signing_credentials WHERE owner_id=? AND repository_id=? AND profile_revision=? AND platform=?`
-  )
-    .bind(ownerId, repositoryId, profile.revision, platform)
-    .first<{ updated_at: number }>();
+  const row = await storedCredentialRow(env, ownerId, repositoryId, profile);
   return SigningCredentialStatusSchema.parse({
     name: profile.name,
     revision: profile.revision,
     platform,
     configured: Boolean(row),
-    updatedAt: row?.updated_at ?? null,
+    updatedAt: row?.updatedAt ?? null,
+    source: row?.source ?? null,
   });
+}
+
+function assertRecentAuth(user: TrustedUser): void {
+  if (
+    !user.recentAuthAt ||
+    user.recentAuthAt > Date.now() ||
+    Date.now() - user.recentAuthAt > 10 * 60_000
+  )
+    throw new Error("recent_auth_required");
+}
+
+/** Reads a validated single-job signing workflow from the Runner repository at an exact blob. */
+export async function readRunnerWorkflow(
+  env: SigningEnv,
+  user: TrustedUser,
+  repositoryId: string,
+  workflowOid: string,
+  workflowPath: string
+): Promise<string> {
+  if (!/^[a-f0-9]{40}$/.test(workflowOid)) throw new Error("signing_workflow_invalid");
+  const workflowUrl = new URL(
+    `/repositories/${encodeURIComponent(repositoryId)}/file`,
+    "https://git.internal"
+  );
+  workflowUrl.searchParams.set("ref", workflowOid);
+  workflowUrl.searchParams.set("path", workflowPath);
+  const workflowResponse = await env.GIT.fetch(
+    new Request(workflowUrl, { headers: trustedHeaders(user) })
+  );
+  if (!workflowResponse.ok) {
+    await workflowResponse.body?.cancel();
+    throw new Error("signing_workflow_not_found");
+  }
+  const workflowFile = z
+    .object({ data: GitFileSchema })
+    .strict()
+    .parse(await readJsonLimited(workflowResponse, 100_000));
+  const workflowSource = workflowFile.data.content;
+  if (
+    workflowFile.data.binary ||
+    workflowFile.data.path !== workflowPath ||
+    typeof workflowSource !== "string" ||
+    workflowSource.length > 65_536
+  )
+    throw new Error("signing_workflow_invalid");
+  validateSingleSigningJob(workflowPath, workflowSource);
+  return workflowSource;
 }
 
 export async function saveApprovedProfile(
@@ -663,13 +751,7 @@ export async function saveApprovedProfile(
   repositoryId: string,
   name: string
 ): Promise<SigningProfile & { approvedAt: number }> {
-  if (
-    !user.recentAuthAt ||
-    user.recentAuthAt > Date.now() ||
-    Date.now() - user.recentAuthAt > 10 * 60_000
-  )
-    throw new Error("recent_auth_required");
-  const { SigningProfileSchema } = await import("../../../../packages/contracts/src/signing");
+  assertRecentAuth(user);
   if (!/^[a-z][a-z0-9-]{0,63}$/.test(name)) throw new Error("signing_profile_name_invalid");
   const fileUrl = new URL(
     `/repositories/${encodeURIComponent(repositoryId)}/file`,
@@ -696,7 +778,32 @@ export async function saveApprovedProfile(
     throw new Error("signing_profile_file_invalid");
   const document = parseDocument(content, { schema: "core", uniqueKeys: true, strict: true });
   if (document.errors.length) throw new Error("signing_profile_file_invalid");
-  const raw = document.toJS();
+  return approveSigningProfileDocument(env, user, repositoryId, name, document.toJS());
+}
+
+/** Lets a caller make the profile switch conditional on its own state transition in the same batch. */
+export interface ProfileActivationGuard {
+  /** Statements that run first and make `condition` true when the activation may proceed. */
+  before: D1PreparedStatement[];
+  /** SQL boolean expression, with its parameters, that every profile statement is gated on. */
+  condition: { sql: string; params: unknown[] };
+  /** Statements that run last, after the profile switch. */
+  after: D1PreparedStatement[];
+}
+
+/**
+ * Validates a profile document against the Runner repository's workflow, computes its revision and
+ * activates it, optionally gated by a guard built from the revision and activation time.
+ */
+export async function approveSigningProfileDocument(
+  env: SigningEnv,
+  user: TrustedUser,
+  repositoryId: string,
+  name: string,
+  raw: unknown,
+  guard?: (approved: SigningProfile, approvedAt: number) => ProfileActivationGuard
+): Promise<SigningProfile & { approvedAt: number }> {
+  assertRecentAuth(user);
   const profileFileSchema = SigningProfileSchema.omit({
     revision: true,
     policyDigest: true,
@@ -720,33 +827,13 @@ export async function saveApprovedProfile(
     .bind(repositoryId, user.id, user.id)
     .first<{ id: string; created_by: string }>();
   if (!repository) throw new Error("signing_runner_unavailable");
-  if (!/^[a-f0-9]{40}$/.test(parsed.workflowOid)) throw new Error("signing_workflow_invalid");
-  const workflowUrl = new URL(
-    `/repositories/${encodeURIComponent(repositoryId)}/file`,
-    "https://git.internal"
+  const workflowSource = await readRunnerWorkflow(
+    env,
+    user,
+    repositoryId,
+    parsed.workflowOid,
+    parsed.workflowPath
   );
-  workflowUrl.searchParams.set("ref", parsed.workflowOid);
-  workflowUrl.searchParams.set("path", parsed.workflowPath);
-  const workflowResponse = await env.GIT.fetch(
-    new Request(workflowUrl, { headers: trustedHeaders(user) })
-  );
-  if (!workflowResponse.ok) {
-    await workflowResponse.body?.cancel();
-    throw new Error("signing_workflow_not_found");
-  }
-  const workflowFile = z
-    .object({ data: GitFileSchema })
-    .strict()
-    .parse(await readJsonLimited(workflowResponse, 100_000));
-  const workflowSource = workflowFile.data.content;
-  if (
-    workflowFile.data.binary ||
-    workflowFile.data.path !== parsed.workflowPath ||
-    typeof workflowSource !== "string" ||
-    workflowSource.length > 65_536
-  )
-    throw new Error("signing_workflow_invalid");
-  validateSingleSigningJob(parsed.workflowPath, workflowSource);
   const policyDigest = await digest(new TextEncoder().encode(JSON.stringify(parsed.policy)));
   const profile = SigningProfileSchema.parse({
     ...parsed,
@@ -763,26 +850,54 @@ export async function saveApprovedProfile(
     revision,
   });
   const approvedAt = Date.now();
-  await env.DB.batch([
-    env.DB.prepare(
-      `DELETE FROM actions_signing_credentials WHERE owner_id=? AND repository_id=? AND profile_revision IN
+  const gate = guard?.(approved, approvedAt);
+  const insertValues = [
+    user.id,
+    repositoryId,
+    approved.name,
+    approved.revision,
+    JSON.stringify(approved),
+    user.id,
+    approvedAt,
+  ];
+  const upsert = `ON CONFLICT(owner_id,repository_id,name,revision) DO UPDATE SET profile_json=excluded.profile_json,approved_by=excluded.approved_by,approved_at=excluded.approved_at,revoked_at=NULL`;
+  await env.DB.batch(
+    gate
+      ? [
+          ...gate.before,
+          env.DB.prepare(
+            `DELETE FROM actions_signing_credentials WHERE owner_id=? AND repository_id=? AND profile_revision IN
+      (SELECT revision FROM actions_signing_profiles WHERE owner_id=? AND repository_id=? AND name=? AND revoked_at IS NULL AND revision<>?) AND ${gate.condition.sql}`
+          ).bind(
+            user.id,
+            repositoryId,
+            user.id,
+            repositoryId,
+            approved.name,
+            approved.revision,
+            ...gate.condition.params
+          ),
+          env.DB.prepare(
+            `UPDATE actions_signing_profiles SET revoked_at=? WHERE owner_id=? AND repository_id=? AND name=? AND revoked_at IS NULL AND ${gate.condition.sql}`
+          ).bind(approvedAt, user.id, repositoryId, approved.name, ...gate.condition.params),
+          env.DB.prepare(
+            `INSERT INTO actions_signing_profiles(owner_id,repository_id,name,revision,profile_json,approved_by,approved_at) SELECT ?,?,?,?,?,?,? WHERE ${gate.condition.sql} ${upsert}`
+          ).bind(...insertValues, ...gate.condition.params),
+          ...gate.after,
+        ]
+      : [
+          env.DB.prepare(
+            `DELETE FROM actions_signing_credentials WHERE owner_id=? AND repository_id=? AND profile_revision IN
       (SELECT revision FROM actions_signing_profiles WHERE owner_id=? AND repository_id=? AND name=? AND revoked_at IS NULL AND revision<>?)`
-    ).bind(user.id, repositoryId, user.id, repositoryId, approved.name, approved.revision),
-    env.DB.prepare(
-      `UPDATE actions_signing_profiles SET revoked_at=? WHERE owner_id=? AND repository_id=? AND name=? AND revoked_at IS NULL`
-    ).bind(approvedAt, user.id, repositoryId, approved.name),
-    env.DB.prepare(
-      `INSERT INTO actions_signing_profiles(owner_id,repository_id,name,revision,profile_json,approved_by,approved_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(owner_id,repository_id,name,revision) DO UPDATE SET profile_json=excluded.profile_json,approved_by=excluded.approved_by,approved_at=excluded.approved_at,revoked_at=NULL`
-    ).bind(
-      user.id,
-      repositoryId,
-      approved.name,
-      approved.revision,
-      JSON.stringify(approved),
-      user.id,
-      approvedAt
-    ),
-  ]);
+          ).bind(user.id, repositoryId, user.id, repositoryId, approved.name, approved.revision),
+          env.DB.prepare(
+            `UPDATE actions_signing_profiles SET revoked_at=? WHERE owner_id=? AND repository_id=? AND name=? AND revoked_at IS NULL`
+          ).bind(approvedAt, user.id, repositoryId, approved.name),
+          env.DB.prepare(
+            `INSERT INTO actions_signing_profiles(owner_id,repository_id,name,revision,profile_json,approved_by,approved_at) VALUES(?,?,?,?,?,?,?) ${upsert}`
+          ).bind(...insertValues),
+        ]
+  );
   return { ...approved, approvedAt };
 }
 
@@ -830,23 +945,16 @@ async function storedCredentials(
   context: SigningMachineContext,
   profile: SigningProfile
 ): Promise<Record<string, unknown> | null> {
-  return storedPlatformCredentials(
-    env,
-    context.ownerId,
-    context.repositoryId,
-    profile.revision,
-    profile.platform
-  );
+  return storedPlatformCredentials(env, context.ownerId, context.repositoryId, profile);
 }
 
 export async function storedPlatformCredentials(
   env: SigningEnv,
   ownerId: string,
   repositoryId: string,
-  revision: string,
-  platform: SigningPlatform
+  profile: SigningProfile
 ): Promise<Record<string, unknown> | null> {
-  const row = await storedCredentialRow(env, ownerId, repositoryId, revision, platform);
+  const row = await storedCredentialRow(env, ownerId, repositoryId, profile);
   if (!row) return null;
   try {
     return await row.credentials();
@@ -855,14 +963,53 @@ export async function storedPlatformCredentials(
   }
 }
 
-/** Locates the encrypted credentials; `credentials()` decrypts them and rejects on any failure. */
-export async function storedCredentialRow(
+export interface StoredCredentialRow {
+  readonly updatedAt: number;
+  readonly source: "profile" | "team";
+  /** Decrypts and validates the credentials; rejects on any failure. */
+  credentials(): Promise<Record<string, unknown>>;
+}
+
+export async function openEnvelope(
+  env: SigningEnv,
+  envelope: string,
+  aad: string
+): Promise<unknown> {
+  const [ivText, cipherText, extra] = envelope.split(".");
+  if (!ivText || !cipherText || extra) throw new Error("signing_credentials_invalid");
+  const plaintext = await crypto.subtle.decrypt(
+    {
+      name: "AES-GCM",
+      iv: base64ToBytes(ivText),
+      additionalData: new TextEncoder().encode(aad),
+    },
+    await credentialKey(env.SIGNING_ENCRYPTION_KEY),
+    base64ToBytes(cipherText)
+  );
+  return JSON.parse(new TextDecoder().decode(plaintext));
+}
+
+export async function sealEnvelope(env: SigningEnv, value: unknown, aad: string): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: new TextEncoder().encode(aad) },
+    await credentialKey(env.SIGNING_ENCRYPTION_KEY),
+    new TextEncoder().encode(JSON.stringify(value))
+  );
+  return `${bytesToBase64(iv)}.${bytesToBase64(new Uint8Array(ciphertext))}`;
+}
+
+export const teamCredentialAad = (ownerId: string, repositoryId: string, kind: string) =>
+  `${ownerId}:${repositoryId}:team:${kind}`;
+
+/** Credentials stored for exactly one profile revision. */
+async function profileCredentialRow(
   env: SigningEnv,
   ownerId: string,
   repositoryId: string,
   revision: string,
   platform: SigningPlatform
-): Promise<{ updatedAt: number; credentials: () => Promise<Record<string, unknown>> } | null> {
+): Promise<StoredCredentialRow | null> {
   const row = await env.DB.prepare(
     `SELECT ciphertext,updated_at FROM actions_signing_credentials WHERE owner_id=? AND repository_id=? AND profile_revision=? AND platform=?`
   )
@@ -871,18 +1018,134 @@ export async function storedCredentialRow(
   if (!row) return null;
   return {
     updatedAt: row.updated_at,
+    source: "profile",
+    credentials: async () =>
+      credentialSchema(platform)(
+        await openEnvelope(
+          env,
+          row.ciphertext,
+          `${ownerId}:${repositoryId}:${revision}:${platform}`
+        )
+      ),
+  };
+}
+
+async function teamCredentialEnvelope(
+  env: SigningEnv,
+  ownerId: string,
+  repositoryId: string,
+  kind: SigningAppleCredentialKind
+) {
+  return env.DB.prepare(
+    `SELECT ciphertext,updated_at FROM actions_signing_team_credentials WHERE owner_id=? AND repository_id=? AND kind=?`
+  )
+    .bind(ownerId, repositoryId, kind)
+    .first<{ ciphertext: string; updated_at: number }>();
+}
+
+export async function appleTeamSettings(
+  env: SigningEnv,
+  ownerId: string,
+  repositoryId: string
+): Promise<SigningAppleTeamSettings | null> {
+  const row = await env.DB.prepare(
+    `SELECT settings_json FROM actions_signing_apple_team WHERE owner_id=? AND repository_id=?`
+  )
+    .bind(ownerId, repositoryId)
+    .first<{ settings_json: string }>();
+  if (!row) return null;
+  try {
+    return SigningAppleTeamSettingsSchema.parse(JSON.parse(row.settings_json));
+  } catch {
+    return null;
+  }
+}
+
+async function teamCredentialRow(
+  env: SigningEnv,
+  ownerId: string,
+  repositoryId: string,
+  profile: SigningProfile
+): Promise<StoredCredentialRow | null> {
+  // Team credentials serve only profiles of the saved Apple team.
+  const settings = await appleTeamSettings(env, ownerId, repositoryId);
+  if (!settings || settings.teamId !== profile.policy.teamId) return null;
+  if (profile.platform === "macos") {
+    const row = await teamCredentialEnvelope(env, ownerId, repositoryId, "apple-developer-id");
+    if (!row) return null;
+    return {
+      updatedAt: row.updated_at,
+      source: "team",
+      credentials: async () =>
+        credentialSchema("macos")(
+          await openEnvelope(
+            env,
+            row.ciphertext,
+            teamCredentialAad(ownerId, repositoryId, "apple-developer-id")
+          )
+        ),
+    };
+  }
+  const bundleId = profile.policy.project.ios?.bundle_id;
+  if (profile.platform !== "ios" || !bundleId) return null;
+  const certificate = await teamCredentialEnvelope(env, ownerId, repositoryId, "apple-development");
+  if (!certificate) return null;
+  const prefix = `${bundleId}.`;
+  // The application profile sorts before its extensions; one extension beyond eight is enough to detect overflow.
+  const profiles = await env.DB.prepare(
+    `SELECT bundle_id,profile,updated_at FROM actions_signing_apple_profiles WHERE owner_id=? AND repository_id=? AND (bundle_id=? OR substr(bundle_id,1,?)=?) ORDER BY bundle_id LIMIT 10`
+  )
+    .bind(ownerId, repositoryId, bundleId, prefix.length, prefix)
+    .all<{ bundle_id: string; profile: string; updated_at: number }>();
+  const rows = profiles.results ?? [];
+  const application = rows.find((row) => row.bundle_id === bundleId);
+  if (!application) return null;
+  const extensions = rows.filter((row) => row.bundle_id !== bundleId);
+  if (extensions.length > 8) {
+    createLogger(env.LOG_LEVEL, { service: "actions-signing-credentials" }).warn(
+      "signing-credentials:extension-profiles-exceeded",
+      { count: extensions.length }
+    );
+    return null;
+  }
+  return {
+    updatedAt: Math.max(certificate.updated_at, ...rows.map((row) => row.updated_at)),
+    source: "team",
     credentials: async () => {
-      const [ivText, cipherText, extra] = row.ciphertext.split(".");
-      if (!ivText || !cipherText || extra) throw new Error("signing_credentials_invalid");
-      const aad = new TextEncoder().encode(`${ownerId}:${repositoryId}:${revision}:${platform}`);
-      const plaintext = await crypto.subtle.decrypt(
-        { name: "AES-GCM", iv: base64ToBytes(ivText), additionalData: aad },
-        await credentialKey(env.SIGNING_ENCRYPTION_KEY),
-        base64ToBytes(cipherText)
+      const { certificate_p12, certificate_password } = teamCredentialSchemas[
+        "apple-development"
+      ].parse(
+        await openEnvelope(
+          env,
+          certificate.ciphertext,
+          teamCredentialAad(ownerId, repositoryId, "apple-development")
+        )
       );
-      return credentialSchema(platform)(JSON.parse(new TextDecoder().decode(plaintext)));
+      return credentialSchema("ios")({
+        certificate_p12,
+        certificate_password,
+        provisioning_profile: application.profile,
+        ...(extensions.length && {
+          extension_profiles: Object.fromEntries(
+            extensions.map((row) => [row.bundle_id, row.profile])
+          ),
+        }),
+      });
     },
   };
+}
+
+/** Resolves a profile's credentials: its own revision first, then the account's Apple team storage. */
+export async function storedCredentialRow(
+  env: SigningEnv,
+  ownerId: string,
+  repositoryId: string,
+  profile: SigningProfile
+): Promise<StoredCredentialRow | null> {
+  return (
+    (await profileCredentialRow(env, ownerId, repositoryId, profile.revision, profile.platform)) ??
+    (await teamCredentialRow(env, ownerId, repositoryId, profile))
+  );
 }
 
 async function verifyNotarization(
@@ -895,13 +1158,7 @@ async function verifyNotarization(
   if (profile.platform !== "macos") return "Rejected";
   const report = macosVerificationSchema.parse(raw);
   if (report.stage !== "sign" && report.stage !== "dmg_sign") return "Rejected";
-  const credentials = await storedPlatformCredentials(
-    env,
-    ownerId,
-    repositoryId,
-    profile.revision,
-    "macos"
-  );
+  const credentials = await storedPlatformCredentials(env, ownerId, repositoryId, profile);
   if (!credentials) return "Rejected";
   return appleNotarizationStatus(credentials, report.notarization_id, report.notary_archive_sha256);
 }
@@ -1047,13 +1304,7 @@ export async function notarizationDiagnostics(
   if (profile.platform !== "macos" || !raw) return null;
   const report = macosVerificationSchema.parse(raw);
   if (report.stage !== "sign" && report.stage !== "dmg_sign") return null;
-  const credentials = await storedPlatformCredentials(
-    env,
-    ownerId,
-    repositoryId,
-    profile.revision,
-    "macos"
-  );
+  const credentials = await storedPlatformCredentials(env, ownerId, repositoryId, profile);
   if (!credentials) return null;
   let issues: Array<{ message: string; path?: string; architecture?: string }> = [];
   const status = await appleNotarizationStatus(

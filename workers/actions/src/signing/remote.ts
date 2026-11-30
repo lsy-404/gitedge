@@ -100,8 +100,7 @@ export async function handleRemoteOperation(
       env,
       context.ownerId,
       context.repositoryId,
-      profile.revision,
-      "windows"
+      profile
     );
     if (!credentials)
       return errorResponse(404, "not_found", "No signing credentials are configured.");
@@ -144,8 +143,7 @@ export async function handleRemoteOperation(
       env,
       context.ownerId,
       context.repositoryId,
-      profile.revision,
-      "macos"
+      profile
     );
     if (!credentials)
       return errorResponse(404, "not_found", "No signing credentials are configured.");

@@ -8,7 +8,11 @@ export declare const bundleName: z.ZodType<string>;
 export declare const stageSchema: z.ZodType<"sign" | "finalize" | "dmg_sign" | "dmg_finalize">;
 export declare const sourceMetadataSchema: z.ZodType<unknown>;
 export declare const macosManifestSchema: z.ZodType<unknown>;
-export declare const notarizationCredentialsSchema: z.ZodType<unknown>;
+export declare const notarizationCredentialsSchema: z.ZodType<{
+  key_id: string;
+  issuer_id: string;
+  private_key: string;
+}>;
 export declare const credentialsSchema: z.ZodType<{
   certificate_p12: string;
   certificate_password: string;
@@ -86,6 +90,11 @@ export declare const iosCredentialsSchema: z.ZodType<{
   provisioning_profile: string;
   extension_profiles?: Record<string, string>;
 }>;
+export declare const iosDevelopmentCredentialsSchema: z.ZodType<{
+  certificate_p12: string;
+  certificate_password: string;
+}>;
+export declare const provisioningProfileSchema: z.ZodType<string>;
 export declare const iosProfilesUpdateSchema: z.ZodType<{
   provisioning_profile?: string;
   extension_profiles?: Record<string, string>;

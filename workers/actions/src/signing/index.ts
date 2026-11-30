@@ -4,8 +4,13 @@ import {
   SigningCredentialPlatformSchema,
   SigningProfileMetadataSchema,
   SigningProfileSchema,
+  SigningAppleCredentialKindSchema,
+  SigningAppleTeamSettingsSchema,
+  SigningApplicationSchema,
   SigningReconcileDispatchSchema,
   SigningRequestSchema,
+  SigningTrustedSourceAddSchema,
+  SigningTrustedSourceRemoveSchema,
   SigningRetryInputSchema,
   type SigningProfile,
   type SigningSubmission,
@@ -27,6 +32,25 @@ import type { SigningEnv, SigningExecutionHooks } from "./types";
 import { REMOTE_OPERATIONS, handleRemoteOperation } from "./remote";
 import { handleAppleRemote } from "./apple-remote-signer";
 import { attemptPublishDispatch, recordPublishDispatch } from "./publish";
+import {
+  ApplicationError,
+  addTrustedSource,
+  appleProfileRemoveSchema,
+  appleProfilesUploadSchema,
+  appleTeamStatus,
+  applySigningApplication,
+  approveApplication,
+  installTeamCredential,
+  listApplications,
+  provisionApplication,
+  rejectApplication,
+  removeAppleProfile,
+  removeTeamCredential,
+  removeTrustedSource,
+  saveAppleTeamSettings,
+  trustedSources,
+  uploadAppleProfiles,
+} from "./applications";
 import {
   installSigningCredentials,
   installSigningSourceCredential,
@@ -417,6 +441,12 @@ function recentHumanError(user: TrustedUser): Response | null {
   )
     return errorResponse(403, "reauth_required", "Confirm your identity to continue.");
   return null;
+}
+
+function humanSessionError(user: TrustedUser): Response | null {
+  return user.job || user.agentSession || user.token
+    ? errorResponse(403, "forbidden", "An account owner session is required.")
+    : null;
 }
 
 function runnerAccess(user: TrustedUser, repositoryId: string, write: boolean): boolean {
@@ -896,6 +926,8 @@ export async function handleSigningRoute(
         "Signing profile operation is not supported."
       );
     }
+    if (path[1] === "trusted-sources" || path[1] === "apple-team" || path[1] === "applications")
+      return await handleApplicationRoute(request, env, user, url, path);
     if (path[1] !== "requests")
       return errorResponse(404, "not_found", "Signing endpoint was not found.");
     if (request.method === "GET" && path.length === 2 && url.searchParams.has("recent")) {
@@ -1168,6 +1200,8 @@ export async function handleSigningRoute(
     }
     return errorResponse(405, "method_not_allowed", "Signing operation is not supported.");
   } catch (error) {
+    if (error instanceof ApplicationError)
+      return errorResponse(error.status, error.code, error.detail);
     const message = error instanceof Error ? error.message : "";
     if (
       [
@@ -1228,6 +1262,113 @@ export async function handleSigningRoute(
     logger.error("signing:admission-failed", { phase, code: errorCode, errorType });
     return errorResponse(503, "signing_unavailable", "Signing service is unavailable.");
   }
+}
+
+async function handleApplicationRoute(
+  request: Request,
+  env: SigningEnv,
+  user: TrustedUser,
+  url: URL,
+  path: string[]
+): Promise<Response> {
+  const method = request.method;
+  const read = method === "GET";
+  const applying = path[1] === "applications" && path.length === 2 && method === "POST";
+  if (!read && !applying) {
+    const authenticationError =
+      path[1] === "applications" && path[3] === "reject"
+        ? humanSessionError(user)
+        : recentHumanError(user);
+    if (authenticationError) return authenticationError;
+  }
+  const repositoryId =
+    url.searchParams.get("repositoryId") ?? (applying ? user.job?.repositoryId : undefined) ?? "";
+  const repository = repositoryId ? await ownedRunnerRepository(env, user.id, repositoryId) : null;
+  if (!repository || !runnerAccess(user, repository.id, applying))
+    return errorResponse(404, "not_found", "Runner repository was not found.");
+  const unsupported = () =>
+    errorResponse(405, "method_not_allowed", "Signing operation is not supported.");
+
+  if (path[1] === "trusted-sources" && path.length === 2) {
+    if (read) return dataResponse(await trustedSources(env, user.id, repository.id));
+    if (method === "POST") {
+      const body = SigningTrustedSourceAddSchema.parse(await readJsonLimited(request, 4096));
+      return dataResponse(await addTrustedSource(env, user.id, repository.id, body.fullName));
+    }
+    if (method === "DELETE") {
+      const body = SigningTrustedSourceRemoveSchema.parse(await readJsonLimited(request, 4096));
+      return dataResponse(
+        await removeTrustedSource(env, user.id, repository.id, body.githubRepositoryId)
+      );
+    }
+    return unsupported();
+  }
+
+  if (path[1] === "apple-team") {
+    if (path.length === 2) {
+      if (read) return dataResponse(await appleTeamStatus(env, user.id, repository.id));
+      if (method !== "POST") return unsupported();
+      const settings = SigningAppleTeamSettingsSchema.parse(await readJsonLimited(request, 8192));
+      return dataResponse(await saveAppleTeamSettings(env, user, repository.id, settings));
+    }
+    if (path.length === 3 && path[2] === "credentials") {
+      if (method === "POST") {
+        const body = z
+          .object({ kind: SigningAppleCredentialKindSchema, credentials: z.unknown() })
+          .strict()
+          .parse(await readJsonLimited(request, 1_048_576));
+        await installTeamCredential(env, user.id, repository.id, body.kind, body.credentials);
+      } else if (method === "DELETE") {
+        const body = z
+          .object({ kind: SigningAppleCredentialKindSchema })
+          .strict()
+          .parse(await readJsonLimited(request, 4096));
+        await removeTeamCredential(env, user.id, repository.id, body.kind);
+      } else return unsupported();
+      return dataResponse(await appleTeamStatus(env, user.id, repository.id));
+    }
+    if (path.length === 3 && path[2] === "profiles") {
+      if (method === "POST") {
+        const body = appleProfilesUploadSchema.parse(await readJsonLimited(request, 3_500_000));
+        return dataResponse(await uploadAppleProfiles(env, user.id, repository.id, body.profiles));
+      }
+      if (method === "DELETE") {
+        const body = appleProfileRemoveSchema.parse(await readJsonLimited(request, 4096));
+        return dataResponse(await removeAppleProfile(env, user.id, repository.id, body.bundleId));
+      }
+      return unsupported();
+    }
+    return errorResponse(404, "not_found", "Signing endpoint was not found.");
+  }
+
+  if (path.length === 2) {
+    if (read)
+      return dataResponse({ applications: await listApplications(env, user.id, repository.id) });
+    if (!applying) return unsupported();
+    const application = SigningApplicationSchema.parse(await readJsonLimited(request, 16_384));
+    const { entry, created } = await applySigningApplication(env, {
+      ownerId: user.id,
+      repositoryId: repository.id,
+      application,
+      runIdentity: request.headers.get("X-Run-Identity"),
+      audience: url.origin,
+    });
+    return dataResponse({ application: entry }, created ? 202 : 200);
+  }
+  if (path.length === 4 && method === "POST") {
+    const id = z.uuid().parse(path[2]);
+    if (path[3] === "approve")
+      return dataResponse({ application: await approveApplication(env, user, repository.id, id) });
+    if (path[3] === "reject")
+      return dataResponse({
+        application: await rejectApplication(env, user.id, repository.id, id),
+      });
+    if (path[3] === "provision")
+      return dataResponse({
+        application: await provisionApplication(env, user.id, repository.id, id),
+      });
+  }
+  return unsupported();
 }
 
 async function machineRpc<T>(
