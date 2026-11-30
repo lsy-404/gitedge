@@ -83,7 +83,11 @@ Nothing else grants trust, not the token, the job, or the application body. A ca
   "artifactName": "notes-source",
   "events": ["push"],
   "maxArtifactBytes": 500000000,
-  "ios": { "bundle_id": "com.example.notes", "architecture": "arm64" },
+  "ios": {
+    "bundle_id": "com.example.notes",
+    "architecture": "arm64",
+    "max_unpacked_bytes": 2000000000
+  },
   "bundles": [
     { "identifier": "com.example.notes", "name": "Notes", "capabilities": ["PUSH_NOTIFICATIONS"] },
     { "identifier": "com.example.notes.widget", "name": "Notes Widget", "capabilities": [] }
