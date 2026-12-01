@@ -15,7 +15,111 @@ RUNNER_LOCK = "/opt/gitedge/work/actions/active.lock"
 STATE_DIR = "/var/lib/gitedge-idle"
 LOCK_GRACE_SECONDS = 5
 RUNNER_PROCESS_NAMES = {"Runner.Listener", "Runner.Client", "Runner.Server", "Runner.Worker"}
+OUTSIDE_SCHEDULE = "outside scheduled hours"
+USAGE_LEARNING_RATE = 0.25
+SCHEDULE_DAYS_KEPT = 8
 stop_requested = False
+
+
+class BusySchedule:
+    """Concentrates load into whole UTC clock hours, a fixed number per day.
+
+    Hours whose learned CPU from other work already reaches the hour threshold count without load; the remaining
+    hours go to the hours of the day with the least learned demand, where runner jobs and resource pressure count
+    as full demand."""
+
+    def __init__(self, path, hours_per_day, hour_percent):
+        self.path = path
+        self.hours_per_day = hours_per_day
+        self.hour_percent = hour_percent
+        self.usage = [0.0] * 24
+        self.natural = [0.0] * 24
+        self.learned = [False] * 24
+        self.qualified = {}
+        self.current = None
+        self.planned_day = None
+        self.last_save = 0.0
+        self.load()
+
+    def load(self):
+        try:
+            data = json.loads(self.path.read_text())
+            usage = [float(value) for value in data["usage"]]
+            natural = [float(value) for value in data["natural"]]
+            learned = [bool(value) for value in data["learned"]]
+            qualified = {str(day): sorted({int(hour) for hour in hours if 0 <= int(hour) < 24})
+                         for day, hours in data["qualified"].items()}
+            current = data.get("current")
+            if current is not None:
+                current = {key: float(current[key]) for key in ("slot", "total", "other", "gated", "samples")} | {
+                    "selected": bool(current["selected"])}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return
+        if len(usage) != 24 or len(natural) != 24 or len(learned) != 24 or not all(map(math.isfinite, usage + natural)):
+            return
+        self.usage, self.natural, self.learned, self.qualified, self.current = usage, natural, learned, qualified, current
+
+    def save(self):
+        data = {"usage": [round(value, 3) for value in self.usage],
+                "natural": [round(value, 3) for value in self.natural], "learned": self.learned,
+                "qualified": self.qualified, "current": self.current}
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(data) + "\n")
+        temporary.replace(self.path)
+        self.last_save = time.monotonic()
+
+    @staticmethod
+    def day_and_hour(slot):
+        stamp = time.gmtime(slot * 3600)
+        return time.strftime("%Y-%m-%d", stamp), stamp.tm_hour
+
+    def plan(self, day, hour):
+        later = [h for h in range(hour + 1, 24) if self.learned[h] and self.natural[h] >= self.hour_percent]
+        needed = max(0, self.hours_per_day - len(self.qualified.get(day, [])) - len(later))
+        candidates = sorted((h for h in range(hour, 24) if h not in later), key=lambda h: (self.usage[h], h))
+        return sorted(candidates[:needed])
+
+    def choose(self, slot):
+        day, hour = self.day_and_hour(slot)
+        plan = self.plan(day, hour)
+        if self.planned_day != day:
+            print(f"Busy hours planned for {day} UTC: {', '.join(f'{h:02d}' for h in plan) or 'none needed'}.", flush=True)
+            self.planned_day = day
+        return hour in plan
+
+    def close(self, current):
+        if current["samples"] <= 0:
+            return
+        day, hour = self.day_and_hour(int(current["slot"]))
+        if current["total"] / current["samples"] >= self.hour_percent:
+            self.qualified[day] = sorted(set(self.qualified.get(day, [])) | {hour})
+        other = current["other"] / current["samples"]
+        demand = min(100.0, other + 100 * current["gated"] / current["samples"])
+        rate = USAGE_LEARNING_RATE if self.learned[hour] else 1.0
+        self.usage[hour] += rate * (demand - self.usage[hour])
+        self.natural[hour] += rate * (other - self.natural[hour])
+        self.learned[hour] = True
+        for stale in sorted(self.qualified)[:-SCHEDULE_DAYS_KEPT]:
+            del self.qualified[stale]
+
+    def record(self, sample, gated, wall_time):
+        """Adds one CPU sample and returns whether load is scheduled for the current hour."""
+        slot = int(wall_time // 3600)
+        if self.current is not None and int(self.current["slot"]) != slot:
+            self.close(self.current)
+            self.current = None
+        if self.current is None:
+            self.current = {"slot": slot, "total": 0.0, "other": 0.0, "gated": 0.0, "samples": 0.0,
+                            "selected": self.choose(slot)}
+            print(f"Busy hour {self.day_and_hour(slot)[1]:02d} UTC is {'scheduled' if self.current['selected'] else 'not scheduled'}.", flush=True)
+            self.save()
+        self.current["total"] += sample["total_percent"]
+        self.current["other"] += sample["other_percent"]
+        self.current["gated"] += 1 if gated else 0
+        self.current["samples"] += 1
+        if time.monotonic() - self.last_save >= 60:
+            self.save()
+        return self.current["selected"]
 
 
 class CpuBudget:
@@ -235,6 +339,11 @@ def main():
     parser.add_argument("--cpu-target-percent", type=float, help="Target total host CPU utilization.")
     parser.add_argument("--cpu-quota-cap-percent", type=float, default=50.0,
                         help="Maximum quota as a percent of one logical CPU.")
+    parser.add_argument("--busy-hours-per-day", type=int, default=0,
+                        help="Run only in this many whole UTC hours per day; 0 runs whenever idle.")
+    parser.add_argument("--busy-hour-percent", type=float, default=25.0,
+                        help="Mean total host CPU that makes an hour count toward the daily hours.")
+    parser.add_argument("--schedule-file", type=Path, help="Learned hourly demand and counted hours.")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
@@ -261,6 +370,17 @@ def main():
         if not math.isfinite(args.cpu_quota_cap_percent) or args.cpu_quota_cap_percent < 5:
             parser.error("CPU quota cap must be at least five percent of one logical CPU")
         budget = CpuBudget(args.proc_root, args.cpu_target_percent, args.cpu_quota_cap_percent)
+    schedule = None
+    if args.busy_hours_per_day:
+        if budget is None or args.schedule_file is None:
+            parser.error("busy hours require --cpu-target-percent and --schedule-file")
+        if not 0 < args.busy_hours_per_day <= 24:
+            parser.error("busy hours per day must be between 1 and 24")
+        if not math.isfinite(args.busy_hour_percent) or not 0 < args.busy_hour_percent <= 100:
+            parser.error("busy hour percent must be between zero and 100 percent")
+        if not args.schedule_file.parent.is_dir():
+            parser.error("schedule file directory must exist")
+        schedule = BusySchedule(args.schedule_file, args.busy_hours_per_day, args.busy_hour_percent)
 
     signal.signal(signal.SIGINT, request_stop)
     signal.signal(signal.SIGTERM, request_stop)
@@ -329,7 +449,7 @@ def main():
 
             if task is not None and task.poll() is not None:
                 status = task.wait()
-                print(f"Idle task exited with status {status}; no automatic retry is scheduled.", flush=True)
+                print(f"Idle task exited with status {status}.", flush=True)
                 return status
             lock_present = any(args.lock_file.parent.glob(f"{args.lock_file.stem}*{args.lock_file.suffix}"))
             if lock_present:
@@ -350,6 +470,10 @@ def main():
                 busy_reason = "CPU target supplied by other work"
             else:
                 busy_reason = None
+            if schedule:
+                gated = runner_active or busy_reason in ("claim lock held over 5 seconds", "host resource pressure")
+                if not schedule.record(cpu_sample, gated, time.time()) and not busy_reason:
+                    busy_reason = OUTSIDE_SCHEDULE
 
             if busy_reason:
                 report_gate(busy_reason)
@@ -383,6 +507,8 @@ def main():
             stop_group(disk_probe)
         if budget:
             budget.apply_quota(5.0)
+        if schedule:
+            schedule.save()
     return 0
 
 
