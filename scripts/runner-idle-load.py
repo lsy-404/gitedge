@@ -341,7 +341,7 @@ def main():
                         help="Maximum quota as a percent of one logical CPU.")
     parser.add_argument("--busy-hours-per-day", type=int, default=0,
                         help="Run only in this many whole UTC hours per day; 0 runs whenever idle.")
-    parser.add_argument("--busy-hour-percent", type=float, default=25.0,
+    parser.add_argument("--busy-hour-percent", type=float, default=20.0,
                         help="Mean total host CPU that makes an hour count toward the daily hours.")
     parser.add_argument("--schedule-file", type=Path, help="Learned hourly demand and counted hours.")
     parser.add_argument("command", nargs=argparse.REMAINDER)

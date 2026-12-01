@@ -113,7 +113,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=/var/lib/gitedge-idle
-ExecStart=/usr/bin/python3 /usr/local/libexec/gitedge-idle-load --resume-after 45 --run-for 0 --state-dir /var/lib/gitedge-idle --max-disk-mib 512 --task-user gitedge-idle --cpu-target-percent 30 --cpu-quota-cap-percent 80 --busy-hours-per-day 3 --busy-hour-percent 25 --schedule-file /var/lib/gitedge-idle-schedule/schedule.json --${idle_exec}
+ExecStart=/usr/bin/python3 /usr/local/libexec/gitedge-idle-load --resume-after 45 --run-for 0 --state-dir /var/lib/gitedge-idle --max-disk-mib 512 --task-user gitedge-idle --cpu-target-percent 30 --cpu-quota-cap-percent 80 --busy-hours-per-day 3 --busy-hour-percent 20 --schedule-file /var/lib/gitedge-idle-schedule/schedule.json --${idle_exec}
 User=root
 Group=root
 Nice=0
