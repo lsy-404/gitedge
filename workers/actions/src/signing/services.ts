@@ -8,6 +8,7 @@ import {
   SigningSourceCredentialStatusSchema,
   SigningCredentialPlatformSchema,
   SigningAppleTeamSettingsSchema,
+  SIGNING_UPLOAD_SOURCE,
   type SigningMachineContext,
   type SigningPlatform,
   type SigningProfile,
@@ -23,6 +24,7 @@ import {
   iosCredentialsSchema,
   iosDevelopmentCredentialsSchema,
   iosProfilesUpdateSchema,
+  provisioningProfileSchema,
   notarizationCredentialsSchema,
   androidCredentialsSchema,
   macosVerificationSchema,
@@ -45,7 +47,8 @@ import {
   bytesToBase64,
   bytesToBase64Url,
 } from "../../../../src/worker/common/encoding";
-import { chainToBase64, loadRemoteSigningKey } from "./remote-keys";
+import { chainToBase64, loadRemoteSigningKey, pkcs12LeafCertificate } from "./remote-keys";
+import { provisionIosDevelopmentProfiles } from "./apple-connect";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 
 const sha = /^[a-f0-9]{40}$/;
@@ -257,6 +260,8 @@ async function verifySource(
       throw new Error(code);
     }
   };
+  // Upload profiles admit only the owner's browser upload, never a token submission.
+  if (profile.policy.upload) return sourceRejected("source_upload_only");
   const token = await storedSourceCredential(env, ownerId, repositoryId);
   if (!token) return sourceRejected("source_credential_unavailable");
   const repo = profile.policy.sourceRepositories.find(
@@ -346,6 +351,7 @@ async function verifySourceCurrent(
   input: SigningSubmission,
   profile: SigningProfile
 ): Promise<boolean> {
+  if (profile.policy.upload) return input.sourceRepositoryId === SIGNING_UPLOAD_SOURCE;
   const token = await storedSourceCredential(env, ownerId, repositoryId);
   const repo = profile.policy.sourceRepositories.find(
     (item) => item.id === input.sourceRepositoryId
@@ -904,7 +910,8 @@ export async function approveSigningProfileDocument(
 async function grantCredentials(
   env: SigningEnv,
   context: SigningMachineContext,
-  profile: SigningProfile
+  profile: SigningProfile,
+  iosBundles: string[]
 ) {
   if (
     profile.platform === "macos" &&
@@ -925,19 +932,155 @@ async function grantCredentials(
   if (!key) return null;
   const chain = chainToBase64(key.chain);
   if (profile.platform === "ios") {
-    const credentials = await storedCredentials(env, context, profile);
-    if (!credentials) return null;
-    const { provisioning_profile, extension_profiles } = iosCredentialsSchema.parse(credentials);
+    const profiles = await iosGrantProfiles(env, context, profile, iosBundles);
+    if (!profiles) return null;
+    // Provisioning through App Store Connect may take a while; the grant window starts afterwards.
     return {
-      credentials: {
-        chain,
-        provisioning_profile,
-        ...(extension_profiles && { extension_profiles }),
-      },
-      expiresAt,
+      credentials: { chain, ...profiles },
+      expiresAt: Math.min(context.leaseExpiresAt, Date.now() + 5 * 60_000),
     };
   }
   return { credentials: { chain }, expiresAt };
+}
+
+const IOS_PROFILE_RENEWAL_MS = 24 * 60 * 60_000;
+export const MAX_APPLE_PROFILES = 256;
+
+/** App Store Connect names allow only letters, digits and spaces. */
+const appleBundleName = (bundleId: string) =>
+  `GitEdge ${bundleId.replace(/[^A-Za-z0-9]+/g, " ")}`.slice(0, 64).trim();
+
+/** The app profile and the profiles of exactly the requested extensions. */
+async function iosGrantProfiles(
+  env: SigningEnv,
+  context: SigningMachineContext,
+  profile: SigningProfile,
+  bundles: string[]
+): Promise<{ provisioning_profile: string; extension_profiles?: Record<string, string> } | null> {
+  const appBundle = profile.policy.project.ios?.bundle_id;
+  if (!appBundle) return null;
+  const pick = (profiles: Record<string, string> | Map<string, string>) => {
+    const read = (id: string) =>
+      profiles instanceof Map
+        ? profiles.get(id)
+        : Object.hasOwn(profiles, id)
+          ? profiles[id]
+          : undefined;
+    const entries = bundles.flatMap((id) => {
+      const value = read(id);
+      return value ? [[id, value] as const] : [];
+    });
+    return entries.length ? { extension_profiles: Object.fromEntries(entries) } : {};
+  };
+  const own = await profileCredentialRow(
+    env,
+    context.ownerId,
+    context.repositoryId,
+    profile.revision,
+    "ios"
+  );
+  if (own) {
+    const credentials = iosCredentialsSchema.parse(await own.credentials());
+    return {
+      provisioning_profile: credentials.provisioning_profile,
+      ...pick(credentials.extension_profiles ?? {}),
+    };
+  }
+  const settings = await appleTeamSettings(env, context.ownerId, context.repositoryId);
+  if (!settings || settings.teamId !== profile.policy.teamId) return null;
+  const profiles = await teamIosProfiles(env, context.ownerId, context.repositoryId, [
+    appBundle,
+    ...bundles,
+  ]);
+  const application = profiles.get(appBundle);
+  return application ? { provisioning_profile: application, ...pick(profiles) } : null;
+}
+
+/** Team-stored development profiles for the bundle identifiers; missing or expiring ones are provisioned through App Store Connect. */
+async function teamIosProfiles(
+  env: SigningEnv,
+  ownerId: string,
+  repositoryId: string,
+  bundleIds: string[]
+): Promise<Map<string, string>> {
+  const log = createLogger(env.LOG_LEVEL, { service: "actions-signing-credentials" });
+  const rows = await env.DB.prepare(
+    `SELECT bundle_id,profile,expires_at FROM actions_signing_apple_profiles WHERE owner_id=? AND repository_id=? AND bundle_id IN (${bundleIds.map(() => "?").join(",")})`
+  )
+    .bind(ownerId, repositoryId, ...bundleIds)
+    .all<{ bundle_id: string; profile: string; expires_at: number | null }>();
+  const renewBefore = Date.now() + IOS_PROFILE_RENEWAL_MS;
+  const profiles = new Map(
+    (rows.results ?? [])
+      .filter((row) => row.expires_at === null || row.expires_at > renewBefore)
+      .map((row) => [row.bundle_id, row.profile])
+  );
+  const missing = bundleIds.filter((id) => !profiles.has(id));
+  if (!missing.length) return profiles;
+  const [connect, development] = await Promise.all([
+    teamCredentialEnvelope(env, ownerId, repositoryId, "apple-connect"),
+    teamCredentialEnvelope(env, ownerId, repositoryId, "apple-development"),
+  ]);
+  if (!connect || !development) {
+    log.warn("signing-credentials:ios-profiles-missing", {
+      count: missing.length,
+      appleConnect: Boolean(connect),
+    });
+    return profiles;
+  }
+  const key = teamCredentialSchemas["apple-connect"].parse(
+    await openEnvelope(
+      env,
+      connect.ciphertext,
+      teamCredentialAad(ownerId, repositoryId, "apple-connect")
+    )
+  );
+  const { certificate_p12, certificate_password } = teamCredentialSchemas[
+    "apple-development"
+  ].parse(
+    await openEnvelope(
+      env,
+      development.ciphertext,
+      teamCredentialAad(ownerId, repositoryId, "apple-development")
+    )
+  );
+  const result = await provisionIosDevelopmentProfiles({
+    key,
+    certificate: pkcs12LeafCertificate(certificate_p12, certificate_password),
+    bundles: missing.map((identifier) => ({
+      identifier,
+      name: appleBundleName(identifier),
+      capabilities: [],
+    })),
+  });
+  if (!result.ok) {
+    log.warn("signing-credentials:ios-provision-failed", { code: result.code });
+    return profiles;
+  }
+  const wanted = new Set(missing);
+  const provisioned = result.profiles.filter(
+    (item) => wanted.has(item.bundleId) && provisioningProfileSchema.safeParse(item.profile).success
+  );
+  for (const item of provisioned) profiles.set(item.bundleId, item.profile);
+  const stored = await env.DB.prepare(
+    `SELECT COUNT(*) AS total FROM actions_signing_apple_profiles WHERE owner_id=? AND repository_id=? AND bundle_id NOT IN (${missing.map(() => "?").join(",")})`
+  )
+    .bind(ownerId, repositoryId, ...missing)
+    .first<{ total: number }>();
+  // Profiles beyond the storage limit still serve this grant; they are provisioned again next time.
+  if ((stored?.total ?? 0) + provisioned.length <= MAX_APPLE_PROFILES && provisioned.length) {
+    const now = Date.now();
+    await env.DB.batch(
+      provisioned.map((item) =>
+        env.DB.prepare(
+          `INSERT INTO actions_signing_apple_profiles(owner_id,repository_id,bundle_id,profile,source,expires_at,updated_at) VALUES(?,?,?,?,'connect',?,?)
+          ON CONFLICT(owner_id,repository_id,bundle_id) DO UPDATE SET profile=excluded.profile,source='connect',expires_at=excluded.expires_at,updated_at=excluded.updated_at`
+        ).bind(ownerId, repositoryId, item.bundleId, item.profile, item.expiresAt, now)
+      )
+    );
+  }
+  log.info("signing-credentials:ios-provisioned", { count: provisioned.length });
+  return profiles;
 }
 
 async function storedCredentials(
@@ -1088,28 +1231,11 @@ async function teamCredentialRow(
   }
   const bundleId = profile.policy.project.ios?.bundle_id;
   if (profile.platform !== "ios" || !bundleId) return null;
+  // Team iOS credentials are the development certificate; profiles are resolved per grant.
   const certificate = await teamCredentialEnvelope(env, ownerId, repositoryId, "apple-development");
   if (!certificate) return null;
-  const prefix = `${bundleId}.`;
-  // The application profile sorts before its extensions; one extension beyond eight is enough to detect overflow.
-  const profiles = await env.DB.prepare(
-    `SELECT bundle_id,profile,updated_at FROM actions_signing_apple_profiles WHERE owner_id=? AND repository_id=? AND (bundle_id=? OR substr(bundle_id,1,?)=?) ORDER BY bundle_id LIMIT 10`
-  )
-    .bind(ownerId, repositoryId, bundleId, prefix.length, prefix)
-    .all<{ bundle_id: string; profile: string; updated_at: number }>();
-  const rows = profiles.results ?? [];
-  const application = rows.find((row) => row.bundle_id === bundleId);
-  if (!application) return null;
-  const extensions = rows.filter((row) => row.bundle_id !== bundleId);
-  if (extensions.length > 8) {
-    createLogger(env.LOG_LEVEL, { service: "actions-signing-credentials" }).warn(
-      "signing-credentials:extension-profiles-exceeded",
-      { count: extensions.length }
-    );
-    return null;
-  }
   return {
-    updatedAt: Math.max(certificate.updated_at, ...rows.map((row) => row.updated_at)),
+    updatedAt: certificate.updated_at,
     source: "team",
     credentials: async () => {
       const { certificate_p12, certificate_password } = teamCredentialSchemas[
@@ -1121,16 +1247,7 @@ async function teamCredentialRow(
           teamCredentialAad(ownerId, repositoryId, "apple-development")
         )
       );
-      return credentialSchema("ios")({
-        certificate_p12,
-        certificate_password,
-        provisioning_profile: application.profile,
-        ...(extensions.length && {
-          extension_profiles: Object.fromEntries(
-            extensions.map((row) => [row.bundle_id, row.profile])
-          ),
-        }),
-      });
+      return { certificate_p12, certificate_password };
     },
   };
 }
@@ -1488,7 +1605,8 @@ export function createSigningExecutionHooks(
       verifySource(env, user.id, repositoryId, submission, profile, runIdentity, audience),
     verifySourceCurrent: (ownerId, repositoryId, profile, input) =>
       verifySourceCurrent(env, ownerId, repositoryId, input, profile),
-    authorizeCredentials: (context, profile) => grantCredentials(env, context, profile),
+    authorizeCredentials: (context, profile, iosBundles) =>
+      grantCredentials(env, context, profile, iosBundles),
     verifyOutput: ({
       context,
       profile,

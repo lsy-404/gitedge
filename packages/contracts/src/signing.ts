@@ -167,7 +167,9 @@ export const SigningPolicySchema = z
       .strict()
       .optional(),
     project: SigningProjectSchema,
-    sourceRepositories: z.array(SigningSourceRepositorySchema).min(1).max(16),
+    sourceRepositories: z.array(SigningSourceRepositorySchema).max(16),
+    // Requests come from the account owner's browser upload instead of a GitHub source run.
+    upload: z.literal(true).optional(),
   })
   .strict()
   .superRefine((policy, context) => {
@@ -179,6 +181,12 @@ export const SigningPolicySchema = z
     ].filter(Boolean).length;
     if (platforms !== 1)
       context.addIssue({ code: "custom", message: "signing_policy_platform_ambiguous" });
+    if (
+      policy.upload
+        ? policy.sourceRepositories.length > 0 || !policy.project.ios
+        : policy.sourceRepositories.length === 0
+    )
+      context.addIssue({ code: "custom", message: "signing_policy_source_invalid" });
     if (policy.project.macos && (!policy.teamId || policy.stage !== "sign"))
       context.addIssue({ code: "custom", message: "signing_macos_policy_invalid" });
     if (policy.project.windows && (!policy.azure || policy.stage !== "windows_sign"))
@@ -306,6 +314,32 @@ export const SigningRetryInputSchema = z.object({ runId: z.uuid().nullable() }).
 
 export const SigningCreateResponseSchema = z.object({ request: SigningRequestSchema }).strict();
 export type SigningCreateResponse = z.infer<typeof SigningCreateResponseSchema>;
+
+export const SIGNING_IPA_MAX_BYTES = 1_000_000_000;
+/** `sourceRepositoryId` and `sourceRunId` of a submission created from a browser upload. */
+export const SIGNING_UPLOAD_SOURCE = "upload";
+
+/** An IPA the account owner uploads from the browser, re-signed for `bundleId` with the Apple team's development certificate. */
+export const SigningIpaUploadInputSchema = z
+  .object({
+    bundleId: SigningIosRecipeSchema.shape.bundle_id,
+    sourceDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+    sourceSize: z.number().int().positive().max(SIGNING_IPA_MAX_BYTES),
+  })
+  .strict();
+export type SigningIpaUploadInput = z.infer<typeof SigningIpaUploadInputSchema>;
+
+export const SigningSourceUploadSchema = z
+  .object({
+    partSize: z.literal(SIGNING_PART_BYTES),
+    partCount: z.number().int().positive(),
+    receivedParts: z.array(z.number().int().positive()),
+  })
+  .strict();
+export const SigningAcceptedResponseSchema = z
+  .object({ request: SigningRequestSchema, source: SigningSourceUploadSchema })
+  .strict();
+export type SigningAcceptedResponse = z.infer<typeof SigningAcceptedResponseSchema>;
 
 export const SigningMachineContextSchema = z
   .object({

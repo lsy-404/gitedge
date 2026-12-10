@@ -301,7 +301,7 @@ async function executeStage(input: {
         credentialsProvider,
         templateFile
       ) => {
-        if (credentialsProvider) await credentialsProvider();
+        if (credentialsProvider) await credentialsProvider({ bundles: [] });
         const file =
           manifest.stage === "windows_sign"
             ? "product.exe"

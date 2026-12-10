@@ -84,6 +84,11 @@ export type WindowsVerification = {
 export declare const windowsVerificationSchema: z.ZodType<WindowsVerification>;
 export declare const iosManifestSchema: z.ZodType<unknown>;
 export declare const iosSourceMetadataSchema: z.ZodType<unknown>;
+export declare const IOS_MAX_EXTENSION_BUNDLES: number;
+export declare const iosAuthorizeInputSchema: z.ZodType<{
+  operation: "ios_sign";
+  bundles: string[];
+}>;
 export declare const iosCredentialsSchema: z.ZodType<{
   certificate_p12: string;
   certificate_password: string;

@@ -306,10 +306,10 @@ export function createSigningClient({
     currentLeaseExpiresAt = Math.max(currentLeaseExpiresAt, result.leaseExpiresAt);
     return result;
   };
-  const authorizeSign = async (operation) => {
+  const authorizeSign = async (operation, fields = {}) => {
     if (typeof operation !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(operation))
       throw new ClientError("INVALID_OPERATION");
-    const authorization = await request("authorize-sign", { operation });
+    const authorization = await request("authorize-sign", { ...fields, operation });
     const now = Date.now();
     if (
       !Number.isSafeInteger(authorization.expiresAt) ||
@@ -817,11 +817,14 @@ export async function runSigning({
     phase = "execute_platform";
     const family = stageFamily(manifest.stage);
     let credentialsProvided = false;
-    const credentialsProvider = async () => {
+    const credentialsProvider = async (input = {}) => {
       if (credentialsProvided) throw new ClientError("CREDENTIALS_ALREADY_REQUESTED");
       credentialsProvided = true;
       if (heartbeatError) throw new ClientError("HEARTBEAT_FAILED");
-      const authorization = await client.authorizeSign(manifest.stage);
+      const authorization = await client.authorizeSign(
+        manifest.stage,
+        family.ios ? { bundles: input.bundles } : {}
+      );
       const grant = (schema) => ({
         ...schema.parse(authorization.credentials),
         remote: authorization.remote,

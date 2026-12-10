@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import {
+  IOS_MAX_EXTENSION_BUNDLES,
   iosGrantSchema,
   iosManifestSchema,
   iosSourceMetadataSchema,
@@ -57,6 +58,7 @@ const iosFailureCodes = new Set([
   "output_not_empty",
   "input_digest",
   "archive_layout",
+  "ipa_layout",
   "archive_validation",
   "archive_too_large",
   "source_binding",
@@ -327,7 +329,6 @@ async function archiveMetadata(root, manifest, source, temp) {
   )
     throw new RunnerFailure("archive_app_path");
   const app = path.join(root, "Products", relative);
-  const extensionDirectories = await collectExtensionBundles(app);
   const appInfo = await plist(path.join(app, "Info.plist"), temp);
   const build = appInfo.CFBundleVersion;
   if (
@@ -347,43 +348,97 @@ async function archiveMetadata(root, manifest, source, temp) {
     source.bundle_id !== appInfo.CFBundleIdentifier
   )
     throw new RunnerFailure("source_binding");
-  await verifyBundleExecutable(app, appInfo);
+  await verifyBundleExecutable(app, appInfo, { ipa: false });
+  const extensions = await inspectExtensions(app, appInfo, manifest, temp, { ipa: false });
+  return { app, originalBundleId: appInfo.CFBundleIdentifier, extensions };
+}
+
+/** Locates the single app of an extracted IPA and prepares it for re-signing. */
+async function ipaMetadata(root, manifest, temp) {
+  const payload = path.join(root, "Payload");
+  const apps = (await readdir(payload, { withFileTypes: true }).catch(() => [])).filter(
+    (entry) => entry.isDirectory() && entry.name.endsWith(".app")
+  );
+  const entries = (await readdir(payload).catch(() => [])).filter((name) => !name.startsWith("."));
+  if (apps.length !== 1 || entries.length !== 1) throw new RunnerFailure("ipa_layout");
+  const app = path.join(payload, apps[0].name);
+  for (const name of ["Watch", "SC_Info"])
+    await rm(path.join(app, name), { recursive: true, force: true });
+  const appInfo = await plist(path.join(app, "Info.plist"), temp).catch(() => {
+    throw new RunnerFailure("archive_metadata");
+  });
+  await verifyBundleExecutable(app, appInfo, { ipa: true });
+  const extensions = await inspectExtensions(app, appInfo, manifest, temp, { ipa: true });
+  return { app, originalBundleId: appInfo.CFBundleIdentifier, extensions };
+}
+
+/** Maps every extension of the app onto the target application identifier. */
+async function inspectExtensions(app, appInfo, manifest, temp, { ipa }) {
+  const appId = appInfo.CFBundleIdentifier;
+  if (typeof appId !== "string" || !bundleIdPattern.test(appId))
+    throw new RunnerFailure("archive_metadata");
+  const directories = await collectExtensionBundles(app);
+  if (directories.length > IOS_MAX_EXTENSION_BUNDLES) throw new RunnerFailure("extension_bundle");
   const extensions = [];
-  for (const directory of extensionDirectories) {
+  const taken = new Set();
+  for (const directory of directories) {
     let extensionInfo;
     try {
       extensionInfo = await plist(path.join(app, directory, "Info.plist"), temp);
     } catch {
       throw new RunnerFailure("extension_bundle");
     }
-    const bundleId = extensionInfo.CFBundleIdentifier;
-    if (
-      typeof bundleId !== "string" ||
-      !bundleId.startsWith(`${manifest.bundle_id}.`) ||
-      !bundleIdPattern.test(bundleId) ||
-      extensions.some((extension) => extension.bundleId === bundleId) ||
-      extensionInfo.CFBundleShortVersionString !== manifest.version ||
-      extensionInfo.CFBundleVersion !== build
-    )
-      throw new RunnerFailure("extension_bundle");
-    await verifyBundleExecutable(path.join(app, directory), extensionInfo);
-    extensions.push({ directory, bundleId });
+    const originalBundleId = extensionInfo.CFBundleIdentifier;
+    if (typeof originalBundleId !== "string") throw new RunnerFailure("extension_bundle");
+    const bundleId = mapExtensionBundleId(originalBundleId, appId, manifest.bundle_id, taken);
+    if (!bundleIdPattern.test(bundleId)) throw new RunnerFailure("extension_bundle");
+    taken.add(bundleId.toLowerCase());
+    await verifyBundleExecutable(path.join(app, directory), extensionInfo, { ipa });
+    extensions.push({ directory, originalBundleId, bundleId });
   }
-  return { app, archiveInfo, appInfo, build, extensions };
+  return extensions;
 }
 
+/** Keeps the extension's suffix below the app when it has one, otherwise derives it from the last component. */
+function mapExtensionBundleId(original, appId, targetAppId, taken) {
+  let base;
+  if (original.startsWith(`${appId}.`)) base = targetAppId + original.slice(appId.length);
+  else {
+    const leaf = original
+      .split(".")
+      .at(-1)
+      .replace(/[^A-Za-z0-9-]/g, "-");
+    if (!leaf) throw new RunnerFailure("extension_bundle");
+    base = `${targetAppId}.${leaf}`;
+  }
+  let candidate = base;
+  for (let n = 2; taken.has(candidate.toLowerCase()); n += 1) candidate = `${base}-${n}`;
+  return candidate;
+}
+
+const ipaRoots = [
+  "Payload",
+  "SwiftSupport",
+  "Symbols",
+  "iTunesMetadata.plist",
+  "iTunesArtwork",
+  "META-INF",
+  "WatchKitSupport",
+  "WatchKitSupport2",
+];
 const bundleIdPattern = /^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/;
 const nestedBundleSuffixes = [".app", ".appex", ".xpc"];
 
-/** Returns the app's extension bundles as paths relative to the app; any other nested bundle is rejected. */
+/** Returns the app's extension bundles (PlugIns and ExtensionKit Extensions) as paths relative to the app; any other nested bundle is rejected. */
 async function collectExtensionBundles(app) {
+  const extensionParents = [path.join(app, "PlugIns"), path.join(app, "Extensions")];
   const extensions = [];
   async function walk(directory) {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const child = path.join(directory, entry.name);
       if (nestedBundleSuffixes.some((suffix) => entry.name.endsWith(suffix))) {
-        if (!entry.name.endsWith(".appex") || directory !== path.join(app, "PlugIns"))
+        if (!entry.name.endsWith(".appex") || !extensionParents.includes(directory))
           throw new RunnerFailure("nested_bundle");
         extensions.push(path.relative(app, child));
       }
@@ -394,14 +449,15 @@ async function collectExtensionBundles(app) {
   return extensions.sort();
 }
 
-async function verifyBundleExecutable(bundle, info) {
+async function verifyBundleExecutable(bundle, info, { ipa }) {
   const executable = path.join(bundle, info.CFBundleExecutable ?? "");
   if (!info.CFBundleExecutable || path.basename(executable) !== info.CFBundleExecutable)
     throw new RunnerFailure("archive_executable");
   const stat = await lstat(executable);
   if (!stat.isFile() || stat.isSymbolicLink()) throw new RunnerFailure("archive_executable");
   const lipo = await command("/usr/bin/lipo", ["-archs", executable]);
-  if (lipo.stdout.trim().split(/\s+/).join(",") !== "arm64")
+  const archs = lipo.stdout.trim().split(/\s+/);
+  if (ipa ? !archs.includes("arm64") : archs.join(",") !== "arm64")
     throw new RunnerFailure("archive_architecture");
   const buildInfo = await command("/usr/bin/xcrun", ["vtool", "-show-build", executable]);
   if (
@@ -565,13 +621,35 @@ async function writePlist(file, value) {
   ]);
 }
 
-/** Entitlements for a development signature: the archive's own plus the profile's identity keys. */
-async function developmentEntitlements(app, profile, { teamId, bundleId }, temp) {
-  let entitlements = {};
-  try {
-    entitlements = await signedEntitlements(app, temp);
-  } catch {
-    // An unsigned archive carries no entitlements of its own.
+async function setBundleIdentifier(file, bundleId) {
+  const python = process.env.PYTHON || "python3";
+  await command(python, [
+    "-c",
+    [
+      "import plistlib, sys",
+      "data = open(sys.argv[1], 'rb').read()",
+      "fmt = plistlib.FMT_BINARY if data.startswith(b'bplist') else plistlib.FMT_XML",
+      "value = plistlib.loads(data)",
+      "value['CFBundleIdentifier'] = sys.argv[2]",
+      "open(sys.argv[1], 'wb').write(plistlib.dumps(value, fmt=fmt))",
+    ].join("\n"),
+    file,
+    bundleId,
+  ]);
+}
+
+/**
+ * Entitlements for a development signature: the profile's identity keys plus, for an archive, its own.
+ * An IPA's existing signature belongs to another team, so only the profile's entitlements apply.
+ */
+async function developmentEntitlements(app, profile, { teamId, bundleId, ipa }, temp) {
+  let entitlements = ipa ? { ...profile.Entitlements } : {};
+  if (!ipa) {
+    try {
+      entitlements = await signedEntitlements(app, temp);
+    } catch {
+      // An unsigned archive carries no entitlements of its own.
+    }
   }
   return {
     ...entitlements,
@@ -631,41 +709,55 @@ async function runIos(manifestInput, artifactZip, outputDirectory, credentialInp
       `sha256:${await fileDigest(artifactZip)}` !== manifest.input_digest
     )
       throw new RunnerFailure("input_digest");
-    const outer = path.join(work, "outer");
-    await mkdir(outer, { mode: 0o700 });
-    await extractZip(artifactZip, outer, {
-      maxBytes: manifest.max_artifact_bytes,
-      exactFiles: ["unsigned.xcarchive.zip", "source.json"],
-    });
-    phase = "source";
-    const source = iosSourceMetadataSchema.parse(
-      JSON.parse(await readFile(path.join(outer, "source.json"), "utf8"))
-    );
-    if (
-      source.platform !== "ios" ||
-      source.architecture !== "arm64" ||
-      source.bundle_id !== manifest.bundle_id ||
-      source.version !== manifest.version ||
-      source.source_sha !== manifest.source_sha
-    )
-      throw new RunnerFailure("source_binding");
-    const archiveZip = path.join(outer, "unsigned.xcarchive.zip");
-    const archive = path.join(work, "archive");
-    await mkdir(archive, { mode: 0o700 });
-    phase = "archive_metadata";
-    const unpacked = await extractZip(archiveZip, archive, {
-      maxBytes: manifest.max_unpacked_bytes,
-      exactRoot: "unsigned.xcarchive",
-    });
-    if (unpacked > manifest.max_unpacked_bytes) throw new RunnerFailure("archive_too_large");
-    const archiveRoot = path.join(archive, "unsigned.xcarchive");
-    if (!(await lstat(archiveRoot)).isDirectory()) throw new RunnerFailure("archive_layout");
-    const info = await archiveMetadata(archiveRoot, manifest, source, work);
+    const ipa = manifest.input_kind === "ipa";
+    let info;
+    if (ipa) {
+      phase = "archive_metadata";
+      const unpackedIpa = path.join(work, "ipa-input");
+      await mkdir(unpackedIpa, { mode: 0o700 });
+      await extractZip(artifactZip, unpackedIpa, {
+        maxBytes: manifest.max_unpacked_bytes,
+        allowedRoots: ipaRoots,
+      });
+      info = await ipaMetadata(unpackedIpa, manifest, work);
+    } else {
+      const outer = path.join(work, "outer");
+      await mkdir(outer, { mode: 0o700 });
+      await extractZip(artifactZip, outer, {
+        maxBytes: manifest.max_artifact_bytes,
+        exactFiles: ["unsigned.xcarchive.zip", "source.json"],
+      });
+      phase = "source";
+      const source = iosSourceMetadataSchema.parse(
+        JSON.parse(await readFile(path.join(outer, "source.json"), "utf8"))
+      );
+      if (
+        source.platform !== "ios" ||
+        source.architecture !== "arm64" ||
+        source.bundle_id !== manifest.bundle_id ||
+        source.version !== manifest.version ||
+        source.source_sha !== manifest.source_sha
+      )
+        throw new RunnerFailure("source_binding");
+      const archiveZip = path.join(outer, "unsigned.xcarchive.zip");
+      const archive = path.join(work, "archive");
+      await mkdir(archive, { mode: 0o700 });
+      phase = "archive_metadata";
+      const unpacked = await extractZip(archiveZip, archive, {
+        maxBytes: manifest.max_unpacked_bytes,
+        exactRoot: "unsigned.xcarchive",
+      });
+      if (unpacked > manifest.max_unpacked_bytes) throw new RunnerFailure("archive_too_large");
+      const archiveRoot = path.join(archive, "unsigned.xcarchive");
+      if (!(await lstat(archiveRoot)).isDirectory()) throw new RunnerFailure("archive_layout");
+      info = await archiveMetadata(archiveRoot, manifest, source, work);
+    }
     phase = "profile";
-    const grant = parseGrant(
-      iosGrantSchema,
-      typeof credentialInput === "function" ? await credentialInput() : credentialInput
-    );
+    const grantInput =
+      typeof credentialInput === "function"
+        ? await credentialInput({ bundles: info.extensions.map((extension) => extension.bundleId) })
+        : credentialInput;
+    const grant = parseGrant(iosGrantSchema, grantInput);
     const profileFile = path.join(work, "development.mobileprovision");
     await writeFile(profileFile, Buffer.from(grant.provisioning_profile, "base64"), {
       mode: 0o600,
@@ -719,6 +811,14 @@ async function runIos(manifestInput, artifactZip, outputDirectory, credentialInp
     await mkdir(exportPayload, { recursive: true, mode: 0o700 });
     const exportedApp = path.join(exportPayload, path.basename(info.app));
     await command("/usr/bin/ditto", [info.app, exportedApp]);
+    if (info.originalBundleId !== manifest.bundle_id)
+      await setBundleIdentifier(path.join(exportedApp, "Info.plist"), manifest.bundle_id);
+    for (const extension of info.extensions)
+      if (extension.originalBundleId !== extension.bundleId)
+        await setBundleIdentifier(
+          path.join(exportedApp, extension.directory, "Info.plist"),
+          extension.bundleId
+        );
     await writeFile(
       path.join(exportedApp, "embedded.mobileprovision"),
       await readFile(profileFile),
@@ -733,6 +833,7 @@ async function runIos(manifestInput, artifactZip, outputDirectory, credentialInp
         {
           teamId: manifest.team_id,
           bundleId: manifest.bundle_id,
+          ipa,
         },
         work
       )
@@ -750,7 +851,7 @@ async function runIos(manifestInput, artifactZip, outputDirectory, credentialInp
         await developmentEntitlements(
           path.join(info.app, extension.directory),
           extension.profile,
-          { teamId: manifest.team_id, bundleId: extension.bundleId },
+          { teamId: manifest.team_id, bundleId: extension.bundleId, ipa },
           work
         )
       );
@@ -772,21 +873,21 @@ async function runIos(manifestInput, artifactZip, outputDirectory, credentialInp
     } catch {
       throw new RunnerFailure("remote_signing");
     }
-    const ipa = path.join(work, "signed.ipa");
+    const signedIpa = path.join(work, "signed.ipa");
     await command(
       "/usr/bin/ditto",
-      ["-c", "-k", "--norsrc", "--noextattr", "--noacl", "--keepParent", exportPayload, ipa],
+      ["-c", "-k", "--norsrc", "--noextattr", "--noacl", "--keepParent", exportPayload, signedIpa],
       {
         timeout: 10 * 60_000,
       }
     );
-    const stat = await lstat(ipa);
+    const stat = await lstat(signedIpa);
     if (!stat.isFile() || stat.size > manifest.max_artifact_bytes)
       throw new RunnerFailure("output_archive");
     phase = "signature_verification";
     const signedExtract = path.join(work, "signed-ipa");
     await mkdir(signedExtract, { mode: 0o700 });
-    await extractZip(ipa, signedExtract, {
+    await extractZip(signedIpa, signedExtract, {
       maxBytes: manifest.max_unpacked_bytes,
       allowedRoots: ["Payload", "SwiftSupport", "Symbols"],
       maxEntries: 100_000,
@@ -801,7 +902,7 @@ async function runIos(manifestInput, artifactZip, outputDirectory, credentialInp
     const signedInfo = await plist(path.join(signedApp, "Info.plist"), work);
     if (
       signedInfo.CFBundleIdentifier !== manifest.bundle_id ||
-      signedInfo.CFBundleShortVersionString !== manifest.version
+      (!ipa && signedInfo.CFBundleShortVersionString !== manifest.version)
     )
       throw new RunnerFailure("signature_bundle");
     await command("/usr/bin/codesign", [
@@ -836,7 +937,7 @@ async function runIos(manifestInput, artifactZip, outputDirectory, credentialInp
         work
       );
     await import("node:fs/promises").then((fs) =>
-      fs.copyFile(ipa, path.join(outputDirectory, "signed.ipa"))
+      fs.copyFile(signedIpa, path.join(outputDirectory, "signed.ipa"))
     );
     const report = iosVerificationSchema.parse({
       schema_version: 1,

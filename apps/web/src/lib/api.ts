@@ -2,6 +2,8 @@ import type { MergeCandidate } from "../../../../packages/contracts/src/merge-ca
 import type { MergeRequirements } from "../../../../packages/contracts/src/merge-requirements";
 import type { PublicProfile } from "../../../../packages/contracts/src/profiles";
 import type {
+  SigningAcceptedResponse,
+  SigningIpaUploadInput,
   SigningRequest,
   SigningRequestEntry,
 } from "../../../../packages/contracts/src/signing";
@@ -754,6 +756,38 @@ export const api = {
     request<SigningRequest>(
       `/api/actions/signing/requests/${encodeURIComponent(id)}?repositoryId=${encodeURIComponent(repositoryId)}`
     ),
+  submitSigningIpa: (repositoryId: string, input: SigningIpaUploadInput) =>
+    request<SigningAcceptedResponse>(signingPath("/ipa", repositoryId), {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  uploadSigningSourcePart: (
+    repositoryId: string,
+    id: string,
+    part: number,
+    range: { start: number; size: number; total: number },
+    digest: string,
+    body: Blob
+  ) =>
+    request<unknown>(
+      signingPath(`/requests/${encodeURIComponent(id)}/source/parts/${part}`, repositoryId),
+      {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "Content-Range": `bytes ${range.start}-${range.start + range.size - 1}/${range.total}`,
+          "X-Part-Digest": digest,
+        },
+        body,
+      }
+    ),
+  completeSigningSource: (repositoryId: string, id: string) =>
+    request<{ request: SigningRequest }>(
+      signingPath(`/requests/${encodeURIComponent(id)}/source/complete`, repositoryId),
+      { method: "POST" }
+    ),
+  signingDownloadUrl: (repositoryId: string, id: string) =>
+    signingPath(`/requests/${encodeURIComponent(id)}/download`, repositoryId),
   retrySigningRequest: (repositoryId: string, id: string, runId: string | null) =>
     request<SigningRequest>(
       `/api/actions/signing/requests/${encodeURIComponent(id)}/retry?repositoryId=${encodeURIComponent(repositoryId)}`,

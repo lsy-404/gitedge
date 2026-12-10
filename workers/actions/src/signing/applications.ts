@@ -5,6 +5,8 @@ import {
   SigningApplicationEntrySchema,
   SigningProfileSchema,
   SigningTrustedSourcesSchema,
+  SIGNING_IPA_MAX_BYTES,
+  type SigningProfile,
   type SigningAppleCredentialKind,
   type SigningAppleTeamSettings,
   type SigningAppleTeamStatus,
@@ -19,6 +21,7 @@ import { WorkflowValidationError } from "../workflow";
 import { provisionIosDevelopmentProfiles } from "./apple-connect";
 import { pkcs12LeafCertificate } from "./remote-keys";
 import {
+  MAX_APPLE_PROFILES,
   appleTeamSettings,
   approveSigningProfileDocument,
   digest,
@@ -40,7 +43,6 @@ export const MAX_PENDING_APPLICATIONS = 32;
 const MAX_PENDING_PER_SOURCE = 8;
 const MAX_PROFILE_SCAN = 256;
 const MAX_DECIDED_APPLICATIONS = 20;
-const MAX_APPLE_PROFILES = 256;
 
 export class ApplicationError extends Error {
   constructor(
@@ -1024,4 +1026,110 @@ export async function provisionApplication(
     .bind(outcome.state, outcome.detail.slice(0, 500), id, ownerId, repositoryId)
     .run();
   return (await requireApplication(env, ownerId, repositoryId, id)).entry;
+}
+
+const UPLOAD_MAX_UNPACKED_BYTES = 4_000_000_000;
+
+/** The profile name an IPA upload for `bundleId` signs under; the digest keeps names unique per bundle id. */
+async function uploadProfileName(bundleId: string) {
+  const slug = bundleId
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 50);
+  const hash = (await digest(new TextEncoder().encode(bundleId))).slice(7, 15);
+  return `ipa-${slug ? `${slug}-` : ""}${hash}`;
+}
+
+/** Approves, as the owner's own upload, the profile that re-signs IPAs for `bundleId` with the Apple team's development certificate. */
+export async function approveUploadProfile(
+  env: SigningEnv,
+  user: TrustedUser,
+  repositoryId: string,
+  bundleId: string
+): Promise<SigningProfile> {
+  const settings = await appleTeamSettings(env, user.id, repositoryId);
+  const workflow = settings?.ios;
+  if (!settings || !workflow)
+    throw new ApplicationError(
+      409,
+      "signing_apple_team_unconfigured",
+      "Configure the Apple team and its iOS signing workflow first."
+    );
+  const credentials = await env.DB.prepare(
+    `SELECT kind FROM actions_signing_team_credentials WHERE owner_id=? AND repository_id=? AND kind IN ('apple-development','apple-connect')`
+  )
+    .bind(user.id, repositoryId)
+    .all<{ kind: string }>();
+  const kinds = new Set((credentials.results ?? []).map((row) => row.kind));
+  const storedProfile = await env.DB.prepare(
+    `SELECT 1 AS present FROM actions_signing_apple_profiles WHERE owner_id=? AND repository_id=? AND bundle_id=?`
+  )
+    .bind(user.id, repositoryId, bundleId)
+    .first<{ present: number }>();
+  if (!kinds.has("apple-development") || (!kinds.has("apple-connect") && !storedProfile))
+    throw new ApplicationError(
+      409,
+      "signing_team_credentials_missing",
+      "Install the apple-development and apple-connect team credentials first."
+    );
+  const rows = await env.DB.prepare(
+    `SELECT profile_json FROM actions_signing_profiles WHERE owner_id=? AND repository_id=? AND revoked_at IS NULL LIMIT ?`
+  )
+    .bind(user.id, repositoryId, MAX_PROFILE_SCAN)
+    .all<{ profile_json: string }>();
+  const name = await uploadProfileName(bundleId);
+  for (const row of rows.results ?? []) {
+    let other: ReturnType<typeof SigningProfileSchema.safeParse>;
+    try {
+      other = SigningProfileSchema.safeParse(JSON.parse(row.profile_json));
+    } catch {
+      continue;
+    }
+    if (!other.success) continue;
+    if (other.data.name === name) {
+      if (other.data.policy.upload) continue;
+      throw nameTaken();
+    }
+    const used =
+      other.data.policy.project.ios?.bundle_id ?? other.data.policy.project.macos?.bundle_id;
+    if (
+      !other.data.policy.upload &&
+      used &&
+      (used === bundleId || bundleId.startsWith(`${used}.`) || used.startsWith(`${bundleId}.`))
+    )
+      throw new ApplicationError(
+        409,
+        "signing_application_bundle_taken",
+        "This bundle identifier belongs to another signing profile."
+      );
+  }
+  try {
+    return await approveSigningProfileDocument(env, user, repositoryId, name, {
+      name,
+      platform: "ios",
+      timeoutMinutes: workflow.timeoutMinutes,
+      enabled: true,
+      workflowPath: workflow.workflowPath,
+      workflowOid: workflow.workflowOid,
+      policy: {
+        stage: "ios_sign",
+        teamId: settings.teamId,
+        upload: true,
+        project: {
+          id: name,
+          enabled: true,
+          max_artifact_bytes: SIGNING_IPA_MAX_BYTES,
+          ios: {
+            bundle_id: bundleId,
+            architecture: "arm64",
+            max_unpacked_bytes: UPLOAD_MAX_UNPACKED_BYTES,
+          },
+        },
+        sourceRepositories: [],
+      },
+    });
+  } catch (error) {
+    throw workflowFailure(error) ?? error;
+  }
 }

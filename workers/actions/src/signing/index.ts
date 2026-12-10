@@ -12,6 +12,8 @@ import {
   SigningTrustedSourceAddSchema,
   SigningTrustedSourceRemoveSchema,
   SigningRetryInputSchema,
+  SigningIpaUploadInputSchema,
+  SIGNING_UPLOAD_SOURCE,
   type SigningProfile,
   type SigningSubmission,
   SigningStageSchema,
@@ -40,6 +42,7 @@ import {
   appleTeamStatus,
   applySigningApplication,
   approveApplication,
+  approveUploadProfile,
   installTeamCredential,
   listApplications,
   provisionApplication,
@@ -67,7 +70,10 @@ import {
   accessTokenAllowsRepository,
 } from "../../../../packages/contracts/src/access-tokens";
 import { readJsonLimited } from "../../../../src/worker/common/readText";
-import { manifestSchema } from "../../../../packages/contracts/signing-native.mjs";
+import {
+  iosAuthorizeInputSchema,
+  manifestSchema,
+} from "../../../../packages/contracts/signing-native.mjs";
 export {
   createSigningExecutionHooks,
   installSigningCredentials,
@@ -926,6 +932,46 @@ export async function handleSigningRoute(
         "Signing profile operation is not supported."
       );
     }
+    if (path[1] === "ipa" && path.length === 2) {
+      if (request.method !== "POST")
+        return errorResponse(405, "method_not_allowed", "Signing operation is not supported.");
+      const authenticationError = recentHumanError(user);
+      if (authenticationError) return authenticationError;
+      const repositoryId = url.searchParams.get("repositoryId") ?? "";
+      const repository = repositoryId
+        ? await ownedRunnerRepository(env, user.id, repositoryId)
+        : null;
+      if (!repository) return errorResponse(404, "not_found", "Runner repository was not found.");
+      const input = SigningIpaUploadInputSchema.parse(await readJsonLimited(request, 4096));
+      let profile: SigningProfile;
+      try {
+        profile = await approveUploadProfile(env, user, repository.id, input.bundleId);
+      } catch (error) {
+        if (error instanceof ApplicationError)
+          return errorResponse(error.status, error.code, error.detail);
+        throw error;
+      }
+      logger.info("signing:ipa-upload-accepted", { profile: profile.name });
+      return await acceptSigningSource(
+        env,
+        user,
+        repository.id,
+        profile,
+        {
+          profile: profile.name,
+          platform: "ios",
+          sourceRepositoryId: SIGNING_UPLOAD_SOURCE,
+          // An upload has no commit; the IPA digest stands in for the source revision.
+          sourceCommitOid: input.sourceDigest.slice(7, 47),
+          sourceRunId: SIGNING_UPLOAD_SOURCE,
+          sourceDigest: input.sourceDigest,
+          sourceSize: input.sourceSize,
+          version: "0.0.0",
+        },
+        `ipa-${crypto.randomUUID()}`,
+        executionHooks
+      );
+    }
     if (path[1] === "trusted-sources" || path[1] === "apple-team" || path[1] === "applications")
       return await handleApplicationRoute(request, env, user, url, path);
     if (path[1] !== "requests")
@@ -1573,6 +1619,21 @@ export async function handleSigningMachineRoute(
         context,
         profileRpcSchema
       );
+      let iosBundles: string[] = [];
+      if (profile.platform === "ios") {
+        const input = iosAuthorizeInputSchema.safeParse(await readJsonLimited(request, 16_384));
+        const appBundle = profile.policy.project.ios?.bundle_id ?? "";
+        if (
+          !input.success ||
+          !input.data.bundles.every((bundle) => bundle.startsWith(`${appBundle}.`))
+        )
+          return errorResponse(
+            422,
+            "signing_bundles_invalid",
+            "Extension bundle identifiers must extend the profile's bundle identifier."
+          );
+        iosBundles = input.data.bundles;
+      }
       if (
         !(await hooks.verifySourceCurrent(
           context.ownerId,
@@ -1594,7 +1655,7 @@ export async function handleSigningMachineRoute(
         context,
         z.object({ authorized: z.literal(true) })
       );
-      const grant = await hooks.authorizeCredentials(context, profile);
+      const grant = await hooks.authorizeCredentials(context, profile, iosBundles);
       if (
         !grant ||
         grant.expiresAt <= Date.now() ||

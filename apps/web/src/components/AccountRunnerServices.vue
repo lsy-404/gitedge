@@ -11,6 +11,7 @@ import StatusState from "./StatusState.vue";
 import AccountRunnerAccess from "./AccountRunnerAccess.vue";
 import AccountRunnerSigningProfiles from "./AccountRunnerSigningProfiles.vue";
 import SigningAppleTeam from "./SigningAppleTeam.vue";
+import SigningIpaUpload from "./SigningIpaUpload.vue";
 import SigningApplications from "./SigningApplications.vue";
 import SigningTrustedSources from "./SigningTrustedSources.vue";
 
@@ -142,6 +143,7 @@ onUnmounted(() => {
       />
       <SigningTrustedSources :repository-id="repository.id" />
       <SigningAppleTeam :repository-id="repository.id" :profiles="profiles" />
+      <SigningIpaUpload :repository-id="repository.id" />
     </template>
   </div>
 </template>

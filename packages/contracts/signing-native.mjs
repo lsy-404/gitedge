@@ -248,8 +248,23 @@ export const iosManifestSchema = z
     architecture: z.literal("arm64"),
     team_id: z.string().regex(/^[A-Z0-9]{10}$/),
     bundle_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/),
+    input_kind: z.enum(["xcarchive", "ipa"]),
     max_artifact_bytes: z.number().int().positive().max(1_000_000_000),
     max_unpacked_bytes: z.number().int().positive().max(4_000_000_000),
+  })
+  .strict();
+
+export const IOS_MAX_EXTENSION_BUNDLES = 32;
+const iosBundleId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/);
+
+/** The `authorize-sign` body of an `ios_sign` stage: the extension bundle identifiers it needs profiles for. */
+export const iosAuthorizeInputSchema = z
+  .object({
+    operation: z.literal("ios_sign"),
+    bundles: z
+      .array(iosBundleId)
+      .max(IOS_MAX_EXTENSION_BUNDLES)
+      .refine((bundles) => new Set(bundles).size === bundles.length),
   })
   .strict();
 
@@ -267,8 +282,8 @@ export const iosSourceMetadataSchema = z
   .strict();
 
 const iosExtensionProfilesSchema = z
-  .record(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/), base64.max(200_000))
-  .refine((profiles) => Object.keys(profiles).length <= 8);
+  .record(iosBundleId, base64.max(200_000))
+  .refine((profiles) => Object.keys(profiles).length <= IOS_MAX_EXTENSION_BUNDLES);
 
 export const iosCredentialsSchema = z
   .object({

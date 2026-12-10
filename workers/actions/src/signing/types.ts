@@ -92,7 +92,8 @@ export interface SigningExecutionHooks {
   ): Promise<"Accepted" | "In Progress" | "Invalid" | "Rejected">;
   authorizeCredentials(
     context: SigningMachineContext,
-    profile: ApprovedSigningProfile
+    profile: ApprovedSigningProfile,
+    iosBundles: string[]
   ): Promise<{ credentials: Record<string, unknown>; expiresAt: number } | null>;
   verifyOutput(input: {
     context: SigningMachineContext;
