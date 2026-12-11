@@ -76,7 +76,6 @@ import { refreshDueGithubQuotas } from "./github-quota";
 export { ActionRunDurableObject as ActionRun };
 export { GitTransfer } from "./git-transfer";
 export { SigningCoordinator } from "./signing";
-import { consolidateProfileCredentials } from "./signing/consolidate";
 export { RunnerDispatch } from "./runner-dispatch";
 export { AppleRemoteSigner } from "./signing/apple-remote-signer";
 
@@ -1888,14 +1887,6 @@ export default {
           {
             reason: cause instanceof Error ? cause.message : "unknown",
           }
-        );
-      })
-    );
-    context.waitUntil(
-      consolidateProfileCredentials(env).catch((cause: unknown) => {
-        createLogger(env.LOG_LEVEL, { service: "actions" }).error(
-          "actions:signing-credentials-consolidate-failed",
-          { reason: cause instanceof Error ? cause.message : "unknown" }
         );
       })
     );
