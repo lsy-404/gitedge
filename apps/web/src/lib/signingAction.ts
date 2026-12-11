@@ -7,6 +7,7 @@ const SIGNING_ERROR_KEYS: Record<string, string> = {
   signing_application_source_not_trusted: "signingErrorSourceNotTrusted",
   signing_profile_name_taken: "signingErrorProfileNameTaken",
   signing_apple_team_unconfigured: "signingErrorAppleTeamUnconfigured",
+  signing_bundle_prefix_unconfigured: "signingErrorBundlePrefixUnconfigured",
   signing_team_credentials_missing: "signingErrorTeamCredentialsMissing",
   signing_application_limit: "signingErrorApplicationLimit",
   signing_application_bundle_taken: "signingErrorBundleTaken",

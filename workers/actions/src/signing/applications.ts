@@ -1043,7 +1043,8 @@ async function uploadProfileName(bundleId: string) {
 
 /**
  * Approves, as the owner's own upload, the profile that re-signs IPAs with the Apple team's development certificate:
- * for `requestedBundleId`, or, without one, the team's derived profile that signs each IPA as `gitedge.<team id>.<its own identifier>`.
+ * for `requestedBundleId`, or, without one, the team's derived profile that signs each IPA under its own identifier
+ * with the first segment replaced by the team's bundle prefix.
  */
 export async function approveUploadProfile(
   env: SigningEnv,
@@ -1059,7 +1060,13 @@ export async function approveUploadProfile(
       "signing_apple_team_unconfigured",
       "Configure the Apple team and its iOS signing workflow first."
     );
-  const bundleId = requestedBundleId ?? `gitedge.${settings.teamId.toLowerCase()}`;
+  const bundleId = requestedBundleId ?? settings.bundlePrefix;
+  if (!bundleId)
+    throw new ApplicationError(
+      409,
+      "signing_bundle_prefix_unconfigured",
+      "Set the Apple team's bundle prefix, or enter a bundle identifier."
+    );
   const credentials = await env.DB.prepare(
     `SELECT kind FROM actions_signing_team_credentials WHERE owner_id=? AND repository_id=? AND kind IN ('apple-development','apple-connect')`
   )

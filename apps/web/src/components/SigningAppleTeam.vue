@@ -41,6 +41,7 @@ const status = ref<SigningAppleTeamStatus | null>(null);
 const loadError = ref("");
 const formError = ref("");
 const teamId = ref("");
+const bundlePrefix = ref("");
 const workflows = reactive<Record<SigningApplicationPlatform, WorkflowForm>>({
   ios: { path: "", oid: "", timeout: DEFAULT_TIMEOUT },
   macos: { path: "", oid: "", timeout: DEFAULT_TIMEOUT },
@@ -52,6 +53,7 @@ let controller: AbortController | null = null;
 function seed(): void {
   const settings = status.value?.settings;
   if (settings && !teamId.value) teamId.value = settings.teamId;
+  if (settings?.bundlePrefix && !bundlePrefix.value) bundlePrefix.value = settings.bundlePrefix;
   for (const platform of PLATFORMS) {
     const form = workflows[platform];
     if (form.path || form.oid) continue;
@@ -98,6 +100,7 @@ function workflowSettings(form: WorkflowForm) {
 function save(): Promise<void> {
   const parsed = SigningAppleTeamSettingsSchema.safeParse({
     teamId: teamId.value,
+    bundlePrefix: bundlePrefix.value.trim() || undefined,
     ios: workflowSettings(workflows.ios),
     macos: workflowSettings(workflows.macos),
   });
@@ -196,6 +199,16 @@ onUnmounted(() => controller?.abort());
           required
           :disabled="busy !== null"
           >{{ t("signingAppleTeamId") }}</TextField
+        >
+        <TextField
+          v-model="bundlePrefix"
+          class="team-prefix"
+          autocomplete="off"
+          spellcheck="false"
+          maxlength="100"
+          :placeholder="t('signingAppleBundlePrefixHint')"
+          :disabled="busy !== null"
+          >{{ t("signingAppleBundlePrefix") }}</TextField
         >
         <fieldset v-for="platform in PLATFORMS" :key="platform" class="team-workflow">
           <legend>{{ t(`runnerSigningPlatform_${platform}`) }}</legend>
@@ -339,6 +352,9 @@ onUnmounted(() => controller?.abort());
 }
 .team-id {
   max-width: 14rem;
+}
+.team-prefix {
+  max-width: 28rem;
 }
 .team-workflow {
   display: grid;

@@ -377,11 +377,13 @@ async function ipaMetadata(root, manifest, temp) {
   return { app, originalBundleId: appInfo.CFBundleIdentifier, appBundleId, extensions };
 }
 
-/** `<prefix>.<the original identifier with its dots and other separators turned into dashes>`. */
+/** The original identifier with its first segment replaced by `prefix`; a single-segment identifier is appended. */
 function derivedBundleId(prefix, original) {
-  const leaf = original.replace(/[^A-Za-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
-  const bundleId = `${prefix}.${leaf}`;
-  if (!leaf || !bundleIdPattern.test(bundleId)) throw new RunnerFailure("archive_metadata");
+  if (!bundleIdPattern.test(original)) throw new RunnerFailure("archive_metadata");
+  const dot = original.indexOf(".");
+  const bundleId = dot < 0 ? `${prefix}.${original}` : `${prefix}${original.slice(dot)}`;
+  if (!bundleIdPattern.test(bundleId) || bundleId.length <= prefix.length + 1)
+    throw new RunnerFailure("archive_metadata");
   return bundleId;
 }
 

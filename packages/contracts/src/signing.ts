@@ -437,6 +437,11 @@ const SigningAppleWorkflowSchema = z
 export const SigningAppleTeamSettingsSchema = z
   .object({
     teamId: z.string().regex(/^[A-Z0-9]{10}$/),
+    bundlePrefix: z
+      .string()
+      .max(100)
+      .regex(/^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)*$/)
+      .optional(),
     ios: SigningAppleWorkflowSchema.optional(),
     macos: SigningAppleWorkflowSchema.optional(),
   })
