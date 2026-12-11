@@ -249,6 +249,8 @@ export const iosManifestSchema = z
     team_id: z.string().regex(/^[A-Z0-9]{10}$/),
     bundle_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/),
     input_kind: z.enum(["xcarchive", "ipa"]),
+    // The app is signed as `<bundle_id>.<its own identifier>` instead of `bundle_id`.
+    derive_bundle_id: z.boolean(),
     max_artifact_bytes: z.number().int().positive().max(1_000_000_000),
     max_unpacked_bytes: z.number().int().positive().max(4_000_000_000),
   })
@@ -257,10 +259,11 @@ export const iosManifestSchema = z
 export const IOS_MAX_EXTENSION_BUNDLES = 32;
 const iosBundleId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/);
 
-/** The `authorize-sign` body of an `ios_sign` stage: the extension bundle identifiers it needs profiles for. */
+/** The `authorize-sign` body of an `ios_sign` stage: the derived app identifier, if any, and the extension identifiers it needs profiles for. */
 export const iosAuthorizeInputSchema = z
   .object({
     operation: z.literal("ios_sign"),
+    app_bundle: iosBundleId.optional(),
     bundles: z
       .array(iosBundleId)
       .max(IOS_MAX_EXTENSION_BUNDLES)

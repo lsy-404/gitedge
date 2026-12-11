@@ -87,6 +87,7 @@ export declare const iosSourceMetadataSchema: z.ZodType<unknown>;
 export declare const IOS_MAX_EXTENSION_BUNDLES: number;
 export declare const iosAuthorizeInputSchema: z.ZodType<{
   operation: "ios_sign";
+  app_bundle?: string;
   bundles: string[];
 }>;
 export declare const iosCredentialsSchema: z.ZodType<{

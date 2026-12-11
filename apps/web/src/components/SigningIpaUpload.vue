@@ -97,7 +97,7 @@ function submit(): Promise<void> {
     formError.value = t("signingIpaTooLarge", { limit: formatBytes(SIGNING_IPA_MAX_BYTES) });
     return Promise.resolve();
   }
-  const id = bundleId.value.trim();
+  const id = bundleId.value.trim() || undefined;
   const shape = SigningIpaUploadInputSchema.shape.bundleId.safeParse(id);
   if (!shape.success) {
     formError.value = t("signingIpaBundleInvalid");
@@ -110,7 +110,7 @@ function submit(): Promise<void> {
       phase.value = "hashing";
       const digest = await sha256Hex(await selected.arrayBuffer());
       const accepted = await api.submitSigningIpa(props.repositoryId, {
-        bundleId: shape.data,
+        ...(shape.data && { bundleId: shape.data }),
         sourceDigest: `sha256:${digest}`,
         sourceSize: selected.size,
       });
@@ -176,8 +176,7 @@ onUnmounted(() => {
         autocomplete="off"
         spellcheck="false"
         maxlength="255"
-        required
-        :placeholder="t('signingAppleBundlePlaceholder')"
+        :placeholder="t('signingIpaBundleAutomatic')"
         :disabled="busy !== null"
         >{{ t("signingIpaBundleId") }}</TextField
       >

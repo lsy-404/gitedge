@@ -93,7 +93,7 @@ export interface SigningExecutionHooks {
   authorizeCredentials(
     context: SigningMachineContext,
     profile: ApprovedSigningProfile,
-    iosBundles: string[]
+    ios: IosGrantBundles | undefined
   ): Promise<{ credentials: Record<string, unknown>; expiresAt: number } | null>;
   verifyOutput(input: {
     context: SigningMachineContext;
@@ -115,4 +115,10 @@ export interface SigningStoredRequest extends SigningRequest {
   readonly workflowOid: string;
   readonly generation: number;
   readonly nonce: string;
+}
+
+/** The app and extension bundle identifiers an `ios_sign` grant carries profiles for. */
+export interface IosGrantBundles {
+  appBundle: string;
+  bundles: string[];
 }

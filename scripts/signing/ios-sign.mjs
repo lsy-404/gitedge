@@ -349,8 +349,9 @@ async function archiveMetadata(root, manifest, source, temp) {
   )
     throw new RunnerFailure("source_binding");
   await verifyBundleExecutable(app, appInfo, { ipa: false });
-  const extensions = await inspectExtensions(app, appInfo, manifest, temp, { ipa: false });
-  return { app, originalBundleId: appInfo.CFBundleIdentifier, extensions };
+  const appBundleId = manifest.bundle_id;
+  const extensions = await inspectExtensions(app, appInfo, appBundleId, temp, { ipa: false });
+  return { app, originalBundleId: appInfo.CFBundleIdentifier, appBundleId, extensions };
 }
 
 /** Locates the single app of an extracted IPA and prepares it for re-signing. */
@@ -368,12 +369,24 @@ async function ipaMetadata(root, manifest, temp) {
     throw new RunnerFailure("archive_metadata");
   });
   await verifyBundleExecutable(app, appInfo, { ipa: true });
-  const extensions = await inspectExtensions(app, appInfo, manifest, temp, { ipa: true });
-  return { app, originalBundleId: appInfo.CFBundleIdentifier, extensions };
+  if (typeof appInfo.CFBundleIdentifier !== "string") throw new RunnerFailure("archive_metadata");
+  const appBundleId = manifest.derive_bundle_id
+    ? derivedBundleId(manifest.bundle_id, appInfo.CFBundleIdentifier)
+    : manifest.bundle_id;
+  const extensions = await inspectExtensions(app, appInfo, appBundleId, temp, { ipa: true });
+  return { app, originalBundleId: appInfo.CFBundleIdentifier, appBundleId, extensions };
+}
+
+/** `<prefix>.<the original identifier with its dots and other separators turned into dashes>`. */
+function derivedBundleId(prefix, original) {
+  const leaf = original.replace(/[^A-Za-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
+  const bundleId = `${prefix}.${leaf}`;
+  if (!leaf || !bundleIdPattern.test(bundleId)) throw new RunnerFailure("archive_metadata");
+  return bundleId;
 }
 
 /** Maps every extension of the app onto the target application identifier. */
-async function inspectExtensions(app, appInfo, manifest, temp, { ipa }) {
+async function inspectExtensions(app, appInfo, appBundleId, temp, { ipa }) {
   const appId = appInfo.CFBundleIdentifier;
   if (typeof appId !== "string" || !bundleIdPattern.test(appId))
     throw new RunnerFailure("archive_metadata");
@@ -390,7 +403,7 @@ async function inspectExtensions(app, appInfo, manifest, temp, { ipa }) {
     }
     const originalBundleId = extensionInfo.CFBundleIdentifier;
     if (typeof originalBundleId !== "string") throw new RunnerFailure("extension_bundle");
-    const bundleId = mapExtensionBundleId(originalBundleId, appId, manifest.bundle_id, taken);
+    const bundleId = mapExtensionBundleId(originalBundleId, appId, appBundleId, taken);
     if (!bundleIdPattern.test(bundleId)) throw new RunnerFailure("extension_bundle");
     taken.add(bundleId.toLowerCase());
     await verifyBundleExecutable(path.join(app, directory), extensionInfo, { ipa });
@@ -755,7 +768,10 @@ async function runIos(manifestInput, artifactZip, outputDirectory, credentialInp
     phase = "profile";
     const grantInput =
       typeof credentialInput === "function"
-        ? await credentialInput({ bundles: info.extensions.map((extension) => extension.bundleId) })
+        ? await credentialInput({
+            ...(manifest.derive_bundle_id && { app_bundle: info.appBundleId }),
+            bundles: info.extensions.map((extension) => extension.bundleId),
+          })
         : credentialInput;
     const grant = parseGrant(iosGrantSchema, grantInput);
     const profileFile = path.join(work, "development.mobileprovision");
@@ -774,7 +790,7 @@ async function runIos(manifestInput, artifactZip, outputDirectory, credentialInp
     const profileCertificateSha = createHash("sha1").update(certBytes).digest("hex").toUpperCase();
     const profileInfo = validateIosProfile(profile, {
       teamId: manifest.team_id,
-      bundleId: manifest.bundle_id,
+      bundleId: info.appBundleId,
       certificateSha1: profileCertificateSha,
     });
     const extensionProfiles = [];
@@ -811,8 +827,8 @@ async function runIos(manifestInput, artifactZip, outputDirectory, credentialInp
     await mkdir(exportPayload, { recursive: true, mode: 0o700 });
     const exportedApp = path.join(exportPayload, path.basename(info.app));
     await command("/usr/bin/ditto", [info.app, exportedApp]);
-    if (info.originalBundleId !== manifest.bundle_id)
-      await setBundleIdentifier(path.join(exportedApp, "Info.plist"), manifest.bundle_id);
+    if (info.originalBundleId !== info.appBundleId)
+      await setBundleIdentifier(path.join(exportedApp, "Info.plist"), info.appBundleId);
     for (const extension of info.extensions)
       if (extension.originalBundleId !== extension.bundleId)
         await setBundleIdentifier(
@@ -832,7 +848,7 @@ async function runIos(manifestInput, artifactZip, outputDirectory, credentialInp
         profile,
         {
           teamId: manifest.team_id,
-          bundleId: manifest.bundle_id,
+          bundleId: info.appBundleId,
           ipa,
         },
         work
@@ -901,7 +917,7 @@ async function runIos(manifestInput, artifactZip, outputDirectory, credentialInp
     const signedApp = path.join(payload, apps[0].name);
     const signedInfo = await plist(path.join(signedApp, "Info.plist"), work);
     if (
-      signedInfo.CFBundleIdentifier !== manifest.bundle_id ||
+      signedInfo.CFBundleIdentifier !== info.appBundleId ||
       (!ipa && signedInfo.CFBundleShortVersionString !== manifest.version)
     )
       throw new RunnerFailure("signature_bundle");
@@ -921,7 +937,7 @@ async function runIos(manifestInput, artifactZip, outputDirectory, credentialInp
       throw new RunnerFailure("signature_identity");
     await verifySignedBundle(
       signedApp,
-      { bundleId: manifest.bundle_id, profileInfo, certificateSha1: profileCertificateSha },
+      { bundleId: info.appBundleId, profileInfo, certificateSha1: profileCertificateSha },
       manifest.team_id,
       work
     );
@@ -951,7 +967,7 @@ async function runIos(manifestInput, artifactZip, outputDirectory, credentialInp
       version: manifest.version,
       architecture: "arm64",
       team_id: manifest.team_id,
-      bundle_id: manifest.bundle_id,
+      bundle_id: info.appBundleId,
       codesign_verified: true,
       identity_class: "Apple Development",
       certificate_expiration: profileInfo.certificateExpiration,

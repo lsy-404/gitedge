@@ -1041,12 +1041,15 @@ async function uploadProfileName(bundleId: string) {
   return `ipa-${slug ? `${slug}-` : ""}${hash}`;
 }
 
-/** Approves, as the owner's own upload, the profile that re-signs IPAs for `bundleId` with the Apple team's development certificate. */
+/**
+ * Approves, as the owner's own upload, the profile that re-signs IPAs with the Apple team's development certificate:
+ * for `requestedBundleId`, or, without one, the team's derived profile that signs each IPA as `gitedge.<team id>.<its own identifier>`.
+ */
 export async function approveUploadProfile(
   env: SigningEnv,
   user: TrustedUser,
   repositoryId: string,
-  bundleId: string
+  requestedBundleId: string | null
 ): Promise<SigningProfile> {
   const settings = await appleTeamSettings(env, user.id, repositoryId);
   const workflow = settings?.ios;
@@ -1056,6 +1059,7 @@ export async function approveUploadProfile(
       "signing_apple_team_unconfigured",
       "Configure the Apple team and its iOS signing workflow first."
     );
+  const bundleId = requestedBundleId ?? `gitedge.${settings.teamId.toLowerCase()}`;
   const credentials = await env.DB.prepare(
     `SELECT kind FROM actions_signing_team_credentials WHERE owner_id=? AND repository_id=? AND kind IN ('apple-development','apple-connect')`
   )
@@ -1067,7 +1071,10 @@ export async function approveUploadProfile(
   )
     .bind(user.id, repositoryId, bundleId)
     .first<{ present: number }>();
-  if (!kinds.has("apple-development") || (!kinds.has("apple-connect") && !storedProfile))
+  if (
+    !kinds.has("apple-development") ||
+    (!kinds.has("apple-connect") && (!requestedBundleId || !storedProfile))
+  )
     throw new ApplicationError(
       409,
       "signing_team_credentials_missing",
@@ -1078,7 +1085,7 @@ export async function approveUploadProfile(
   )
     .bind(user.id, repositoryId, MAX_PROFILE_SCAN)
     .all<{ profile_json: string }>();
-  const name = await uploadProfileName(bundleId);
+  const name = requestedBundleId ? await uploadProfileName(requestedBundleId) : "ipa-auto";
   for (const row of rows.results ?? []) {
     let other: ReturnType<typeof SigningProfileSchema.safeParse>;
     try {
@@ -1115,7 +1122,7 @@ export async function approveUploadProfile(
       policy: {
         stage: "ios_sign",
         teamId: settings.teamId,
-        upload: true,
+        upload: requestedBundleId ? "fixed" : "derived",
         project: {
           id: name,
           enabled: true,

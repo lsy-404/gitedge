@@ -164,6 +164,7 @@ function iosManifest() {
     bundle_id: "com.example.product",
     architecture: "arm64",
     input_kind: "xcarchive",
+    derive_bundle_id: false,
     max_artifact_bytes: 20_000_000,
     max_unpacked_bytes: 30_000_000,
   };

@@ -37,7 +37,12 @@ import type { TrustedUser } from "../../../../packages/contracts/src/index";
 import { trustedHeaders } from "../../../../packages/contracts/src/index";
 import { parseDocument } from "yaml";
 import { z } from "zod";
-import type { SigningEnv, SigningExecutionHooks, SourceVerification } from "./types";
+import type {
+  IosGrantBundles,
+  SigningEnv,
+  SigningExecutionHooks,
+  SourceVerification,
+} from "./types";
 import { validateSingleSigningJob } from "../runner-workflow";
 import { createLogger } from "../../../../src/worker/common/logger";
 import { readJsonLimited } from "../../../../src/worker/common/readText";
@@ -911,7 +916,7 @@ async function grantCredentials(
   env: SigningEnv,
   context: SigningMachineContext,
   profile: SigningProfile,
-  iosBundles: string[]
+  ios: IosGrantBundles | undefined
 ) {
   if (
     profile.platform === "macos" &&
@@ -932,7 +937,8 @@ async function grantCredentials(
   if (!key) return null;
   const chain = chainToBase64(key.chain);
   if (profile.platform === "ios") {
-    const profiles = await iosGrantProfiles(env, context, profile, iosBundles);
+    if (!ios) return null;
+    const profiles = await iosGrantProfiles(env, context, profile, ios);
     if (!profiles) return null;
     // Provisioning through App Store Connect may take a while; the grant window starts afterwards.
     return {
@@ -955,10 +961,8 @@ async function iosGrantProfiles(
   env: SigningEnv,
   context: SigningMachineContext,
   profile: SigningProfile,
-  bundles: string[]
+  { appBundle, bundles }: IosGrantBundles
 ): Promise<{ provisioning_profile: string; extension_profiles?: Record<string, string> } | null> {
-  const appBundle = profile.policy.project.ios?.bundle_id;
-  if (!appBundle) return null;
   const pick = (profiles: Record<string, string> | Map<string, string>) => {
     const read = (id: string) =>
       profiles instanceof Map
@@ -1532,7 +1536,9 @@ async function verifyOutput(
       fields.data.recipe_sha === profile.workflowOid &&
       fields.data.policy_digest === profile.policyDigest &&
       report.source_sha === sourceCommitOid &&
-      report.bundle_id === recipe.bundle_id &&
+      (profile.policy.upload === "derived"
+        ? report.bundle_id.startsWith(`${recipe.bundle_id}.`)
+        : report.bundle_id === recipe.bundle_id) &&
       report.version === version &&
       report.team_id === profile.policy.teamId &&
       Date.parse(report.certificate_expiration) > Date.now() &&
@@ -1605,8 +1611,7 @@ export function createSigningExecutionHooks(
       verifySource(env, user.id, repositoryId, submission, profile, runIdentity, audience),
     verifySourceCurrent: (ownerId, repositoryId, profile, input) =>
       verifySourceCurrent(env, ownerId, repositoryId, input, profile),
-    authorizeCredentials: (context, profile, iosBundles) =>
-      grantCredentials(env, context, profile, iosBundles),
+    authorizeCredentials: (context, profile, ios) => grantCredentials(env, context, profile, ios),
     verifyOutput: ({
       context,
       profile,

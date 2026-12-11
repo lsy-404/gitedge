@@ -169,7 +169,8 @@ export const SigningPolicySchema = z
     project: SigningProjectSchema,
     sourceRepositories: z.array(SigningSourceRepositorySchema).max(16),
     // Requests come from the account owner's browser upload instead of a GitHub source run.
-    upload: z.literal(true).optional(),
+    // "derived" signs each IPA as `<ios.bundle_id>.<its own identifier>`; "fixed" signs it as `ios.bundle_id`.
+    upload: z.enum(["fixed", "derived"]).optional(),
   })
   .strict()
   .superRefine((policy, context) => {
@@ -319,10 +320,13 @@ export const SIGNING_IPA_MAX_BYTES = 1_000_000_000;
 /** `sourceRepositoryId` and `sourceRunId` of a submission created from a browser upload. */
 export const SIGNING_UPLOAD_SOURCE = "upload";
 
-/** An IPA the account owner uploads from the browser, re-signed for `bundleId` with the Apple team's development certificate. */
+/**
+ * An IPA the account owner uploads from the browser, re-signed with the Apple team's development certificate:
+ * as `bundleId` when given, otherwise as `gitedge.<team id>.<the IPA's own identifier>`.
+ */
 export const SigningIpaUploadInputSchema = z
   .object({
-    bundleId: SigningIosRecipeSchema.shape.bundle_id,
+    bundleId: SigningIosRecipeSchema.shape.bundle_id.optional(),
     sourceDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/),
     sourceSize: z.number().int().positive().max(SIGNING_IPA_MAX_BYTES),
   })

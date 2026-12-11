@@ -30,7 +30,7 @@ import {
   coordinator,
   previousStage,
 } from "./coordinator";
-import type { SigningEnv, SigningExecutionHooks } from "./types";
+import type { IosGrantBundles, SigningEnv, SigningExecutionHooks } from "./types";
 import { REMOTE_OPERATIONS, handleRemoteOperation } from "./remote";
 import { handleAppleRemote } from "./apple-remote-signer";
 import { attemptPublishDispatch, recordPublishDispatch } from "./publish";
@@ -945,7 +945,7 @@ export async function handleSigningRoute(
       const input = SigningIpaUploadInputSchema.parse(await readJsonLimited(request, 4096));
       let profile: SigningProfile;
       try {
-        profile = await approveUploadProfile(env, user, repository.id, input.bundleId);
+        profile = await approveUploadProfile(env, user, repository.id, input.bundleId ?? null);
       } catch (error) {
         if (error instanceof ApplicationError)
           return errorResponse(error.status, error.code, error.detail);
@@ -1619,20 +1619,28 @@ export async function handleSigningMachineRoute(
         context,
         profileRpcSchema
       );
-      let iosBundles: string[] = [];
+      let ios: IosGrantBundles | undefined;
       if (profile.platform === "ios") {
         const input = iosAuthorizeInputSchema.safeParse(await readJsonLimited(request, 16_384));
-        const appBundle = profile.policy.project.ios?.bundle_id ?? "";
+        const recipeBundle = profile.policy.project.ios?.bundle_id ?? "";
+        const derived = profile.policy.upload === "derived";
+        const appBundle = input.success
+          ? derived
+            ? input.data.app_bundle
+            : !input.data.app_bundle && recipeBundle
+          : undefined;
         if (
           !input.success ||
+          !appBundle ||
+          (derived && !appBundle.startsWith(`${recipeBundle}.`)) ||
           !input.data.bundles.every((bundle) => bundle.startsWith(`${appBundle}.`))
         )
           return errorResponse(
             422,
             "signing_bundles_invalid",
-            "Extension bundle identifiers must extend the profile's bundle identifier."
+            "Bundle identifiers must extend the profile's bundle identifier."
           );
-        iosBundles = input.data.bundles;
+        ios = { appBundle, bundles: input.data.bundles };
       }
       if (
         !(await hooks.verifySourceCurrent(
@@ -1655,7 +1663,7 @@ export async function handleSigningMachineRoute(
         context,
         z.object({ authorized: z.literal(true) })
       );
-      const grant = await hooks.authorizeCredentials(context, profile, iosBundles);
+      const grant = await hooks.authorizeCredentials(context, profile, ios);
       if (
         !grant ||
         grant.expiresAt <= Date.now() ||

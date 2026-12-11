@@ -625,7 +625,9 @@ async function validateOutput(outputDir, manifest) {
     throw new ClientError("INVALID_OUTPUT");
   if (
     stageFamily(manifest.stage).ios &&
-    (verification.bundle_id !== manifest.bundle_id ||
+    ((manifest.derive_bundle_id
+      ? !verification.bundle_id.startsWith(`${manifest.bundle_id}.`)
+      : verification.bundle_id !== manifest.bundle_id) ||
       verification.identity_class !== "Apple Development" ||
       verification.profile_type !== "development" ||
       verification.source_sha !== manifest.source_sha ||

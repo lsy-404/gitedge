@@ -682,6 +682,7 @@ export class SigningCoordinator extends DurableObject<SigningEnv> {
           team_id: policy.teamId,
           bundle_id: ios.bundle_id,
           input_kind: policy.upload ? "ipa" : "xcarchive",
+          derive_bundle_id: policy.upload === "derived",
           architecture: ios.architecture,
           max_unpacked_bytes: ios.max_unpacked_bytes,
         };
