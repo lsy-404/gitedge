@@ -43,6 +43,7 @@ import {
   applySigningApplication,
   approveApplication,
   approveUploadProfile,
+  importTeamCredential,
   installTeamCredential,
   listApplications,
   provisionApplication,
@@ -1371,6 +1372,18 @@ async function handleApplicationRoute(
           .parse(await readJsonLimited(request, 4096));
         await removeTeamCredential(env, user.id, repository.id, body.kind);
       } else return unsupported();
+      return dataResponse(await appleTeamStatus(env, user.id, repository.id));
+    }
+    if (path.length === 4 && path[2] === "credentials" && path[3] === "import") {
+      if (method !== "POST") return unsupported();
+      const body = z
+        .object({
+          kind: SigningAppleCredentialKindSchema,
+          profile: SigningProfileMetadataSchema.shape.name,
+        })
+        .strict()
+        .parse(await readJsonLimited(request, 4096));
+      await importTeamCredential(env, user.id, repository.id, body.kind, body.profile);
       return dataResponse(await appleTeamStatus(env, user.id, repository.id));
     }
     if (path.length === 3 && path[2] === "profiles") {

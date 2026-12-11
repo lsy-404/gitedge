@@ -28,6 +28,11 @@ const KIND_KEYS: Record<SigningAppleCredentialKind, string> = {
   "apple-developer-id": "signingAppleKind_developerId",
   "apple-connect": "signingAppleKind_connect",
 };
+const KIND_SOURCE_PLATFORM: Record<SigningAppleCredentialKind, SigningApplicationPlatform> = {
+  "apple-development": "ios",
+  "apple-developer-id": "macos",
+  "apple-connect": "macos",
+};
 const PROFILE_SOURCE_KEYS: Record<SigningAppleTeamStatus["profiles"][number]["source"], string> = {
   connect: "signingAppleProfileSource_connect",
   upload: "signingAppleProfileSource_upload",
@@ -130,6 +135,22 @@ async function installCredentials(kind: SigningAppleCredentialKind, event: Event
   formError.value = "";
   await run(kind, async () => {
     applyStatus(await api.installSigningAppleCredentials(props.repositoryId, kind, credentials));
+  });
+}
+
+function sourceProfiles(kind: SigningAppleCredentialKind): SigningProfileMetadata[] {
+  return props.profiles.filter((profile) => profile.platform === KIND_SOURCE_PLATFORM[kind]);
+}
+
+async function importCredentials(kind: SigningAppleCredentialKind, event: Event): Promise<void> {
+  const select = event.currentTarget;
+  if (!(select instanceof HTMLSelectElement)) return;
+  const profile = select.value;
+  select.value = "";
+  if (!profile) return;
+  formError.value = "";
+  await run(kind, async () => {
+    applyStatus(await api.importSigningAppleCredentials(props.repositoryId, kind, profile));
   });
 }
 
@@ -271,6 +292,22 @@ onUnmounted(() => controller?.abort());
                 @change="installCredentials(item.kind, $event)"
               />
             </label>
+            <select
+              v-if="sourceProfiles(item.kind).length"
+              class="team-import"
+              :aria-label="`${t('signingAppleImport')} ${t(KIND_KEYS[item.kind])}`"
+              :disabled="busy !== null"
+              @change="importCredentials(item.kind, $event)"
+            >
+              <option value="">{{ t("signingAppleImport") }}</option>
+              <option
+                v-for="profile in sourceProfiles(item.kind)"
+                :key="profile.name"
+                :value="profile.name"
+              >
+                {{ profile.name }}
+              </option>
+            </select>
             <FluentButton
               v-if="item.configured"
               type="button"
@@ -397,7 +434,11 @@ onUnmounted(() => controller?.abort());
 }
 .team-actions {
   display: flex;
+  align-items: center;
   gap: var(--space-2);
+}
+.team-import {
+  max-width: 14rem;
 }
 .team-profile-upload {
   display: flex;

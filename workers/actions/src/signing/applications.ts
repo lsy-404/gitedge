@@ -28,6 +28,7 @@ import {
   githubJson,
   githubRunSchema,
   openEnvelope,
+  readProfile,
   readRunnerWorkflow,
   sealEnvelope,
   sourceTokenAccount,
@@ -287,6 +288,73 @@ export async function installTeamCredential(
   )
     .bind(ownerId, repositoryId, kind, envelope, Date.now())
     .run();
+}
+
+const TEAM_CREDENTIAL_SOURCE = {
+  "apple-development": "ios",
+  "apple-developer-id": "macos",
+  "apple-connect": "macos",
+} as const satisfies Record<SigningAppleCredentialKind, string>;
+
+/** Copies the matching part of an approved profile's own credentials into the team storage, without exposing it. */
+export async function importTeamCredential(
+  env: SigningEnv,
+  ownerId: string,
+  repositoryId: string,
+  kind: SigningAppleCredentialKind,
+  profileName: string
+): Promise<void> {
+  const platform = TEAM_CREDENTIAL_SOURCE[kind];
+  const [profile, settings] = await Promise.all([
+    readProfile(env, ownerId, repositoryId, profileName),
+    appleTeamSettings(env, ownerId, repositoryId),
+  ]);
+  if (!profile || profile.platform !== platform)
+    throw new ApplicationError(
+      404,
+      "signing_profile_not_found",
+      "No approved profile of that platform has this name."
+    );
+  if (!settings || profile.policy.teamId !== settings.teamId)
+    throw new ApplicationError(
+      409,
+      "signing_profile_team_mismatch",
+      "The profile does not belong to the saved Apple team."
+    );
+  const row = await env.DB.prepare(
+    `SELECT ciphertext FROM actions_signing_credentials WHERE owner_id=? AND repository_id=? AND profile_revision=? AND platform=?`
+  )
+    .bind(ownerId, repositoryId, profile.revision, platform)
+    .first<{ ciphertext: string }>();
+  if (!row)
+    throw new ApplicationError(
+      409,
+      "signing_profile_credentials_missing",
+      "The profile has no credentials installed."
+    );
+  const stored = z
+    .object({
+      certificate_p12: z.string(),
+      certificate_password: z.string(),
+      notarization: z.unknown().optional(),
+    })
+    .parse(
+      await openEnvelope(
+        env,
+        row.ciphertext,
+        `${ownerId}:${repositoryId}:${profile.revision}:${platform}`
+      )
+    );
+  const value =
+    kind === "apple-connect"
+      ? stored.notarization
+      : kind === "apple-development"
+        ? {
+            certificate_p12: stored.certificate_p12,
+            certificate_password: stored.certificate_password,
+          }
+        : stored;
+  await installTeamCredential(env, ownerId, repositoryId, kind, value);
 }
 
 export async function removeTeamCredential(

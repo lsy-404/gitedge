@@ -264,6 +264,7 @@ export const runnerMessages = {
     signingTrustedAuthorize: "授权",
     signingAppleTitle: "Apple 团队",
     signingAppleTeamId: "团队 ID",
+    signingAppleImport: "从 profile 导入",
     signingAppleBundlePrefix: "Bundle ID 前缀",
     signingAppleBundlePrefixHint: "上传 IPA 时替换原 Bundle ID 的第一段",
     signingAppleWorkflowPath: "签名工作流",
@@ -289,6 +290,8 @@ export const runnerMessages = {
     signingErrorSourceNotTrusted: "该来源仓库未被信任。请先在受信任来源中授权。",
     signingErrorProfileNameTaken: "已有同名签名配置。",
     signingErrorAppleTeamUnconfigured: "请先保存 Apple 团队设置。",
+    signingErrorProfileTeamMismatch: "该 profile 不属于已保存的 Apple 团队。",
+    signingErrorProfileCredentialsMissing: "该 profile 没有安装凭据。",
     signingErrorBundlePrefixUnconfigured:
       "请在 Apple 团队设置中填写 Bundle ID 前缀，或填写目标 Bundle ID。",
     signingErrorApplicationLimit: "待处理的签名申请已达上限，请先处理现有申请。",
@@ -591,6 +594,7 @@ export const runnerMessages = {
     signingTrustedAuthorize: "Authorize",
     signingAppleTitle: "Apple team",
     signingAppleTeamId: "Team ID",
+    signingAppleImport: "Import from profile",
     signingAppleBundlePrefix: "Bundle ID prefix",
     signingAppleBundlePrefixHint: "Replaces the first segment of an uploaded IPA's bundle ID",
     signingAppleWorkflowPath: "Signing workflow",
@@ -618,6 +622,8 @@ export const runnerMessages = {
       "The source repository is not trusted. Authorize it under Trusted sources first.",
     signingErrorProfileNameTaken: "A signing profile with this name already exists.",
     signingErrorAppleTeamUnconfigured: "Save the Apple team settings first.",
+    signingErrorProfileTeamMismatch: "The profile does not belong to the saved Apple team.",
+    signingErrorProfileCredentialsMissing: "The profile has no credentials installed.",
     signingErrorBundlePrefixUnconfigured:
       "Set the bundle ID prefix in the Apple team settings, or enter a target bundle ID.",
     signingErrorApplicationLimit:

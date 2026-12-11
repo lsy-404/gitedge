@@ -875,6 +875,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ kind, credentials }),
     }),
+  importSigningAppleCredentials: (
+    repositoryId: string,
+    kind: SigningAppleCredentialKind,
+    profile: string
+  ) =>
+    request<SigningAppleTeamStatus>(signingPath("/apple-team/credentials/import", repositoryId), {
+      method: "POST",
+      body: JSON.stringify({ kind, profile }),
+    }),
   removeSigningAppleCredentials: (repositoryId: string, kind: SigningAppleCredentialKind) =>
     request<SigningAppleTeamStatus>(signingPath("/apple-team/credentials", repositoryId), {
       method: "DELETE",
