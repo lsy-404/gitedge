@@ -8,7 +8,7 @@ Verified VM pools report `isolation: "vm"` in their capacity. The dispatcher cou
 
 ## Configuration
 
-This example starts one Windows slot with 8 vCPUs and 12 GiB, and one Linux slot with 8 vCPUs and 8 GiB. Size guests for the workflows they accept. The broker checks aggregate vCPU, memory, slot, and free-disk budgets across both pools. Reserve host capacity with `reserveCpus`, `reserveMemoryMiB`, and `reserveDiskMiB`. Hyper-V also requires at least 8 GiB of currently free host memory beyond each VM it starts. QEMU checks Linux `MemAvailable` against guest RAM after the aggregate ledger applies the configured reserve. Ensure the host has enough physical CPU, RAM, and disk for the chosen limits.
+This example starts one Windows slot with 8 vCPUs and 12 GiB, and one Linux slot with 8 vCPUs and 8 GiB. Size guests for the workflows they accept. The broker checks aggregate vCPU, memory, slot, and free-disk budgets across both pools. Reserve host capacity with `reserveCpus`, `reserveMemoryMiB`, and `reserveDiskMiB`. Hyper-V also requires at least 8 GiB of currently free host memory beyond each VM it starts. QEMU checks Linux `MemAvailable` against guest RAM after the aggregate ledger applies the configured reserve. Ensure the host has enough physical CPU, RAM, and disk for the chosen limits. Tart admits a guest from the aggregate ledger alone: Virtualization.framework backs guest memory on demand, so current host free memory does not hold a job back.
 
 `diskMiB` is the host disk budget accounted for by each slot. Hyper-V jobs use differencing disks and QEMU jobs use sparse qcow2 overlays on their selected base images. `addresses` lists one unique static guest IPv4 address per slot across all pools.
 

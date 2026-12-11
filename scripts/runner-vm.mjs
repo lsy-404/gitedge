@@ -13,7 +13,6 @@ import {
 import path from "node:path";
 import os from "node:os";
 import { readFileSync } from "node:fs";
-import { macosAvailableMemoryMb } from "./runner-capacity.mjs";
 import { createHypervVm, recoverHypervVm } from "./runner-vm/hyperv.mjs";
 import { createQemuVm, recoverQemuVm } from "./runner-vm/qemu.mjs";
 import { createTartVm, recoverTartVm, validateTartPool } from "./runner-vm/tart.mjs";
@@ -489,8 +488,6 @@ export async function verifyVmImage(config, signal) {
 export function vmSlot(pool, config, sharedSlot, ledger) {
   const held = new Map();
   const availableMemoryMiB = () => {
-    if (config.driver === "tart" && Number.isFinite(config.hostAvailableMemoryMiB))
-      return config.hostAvailableMemoryMiB;
     if (config.driver !== "qemu") return os.freemem() / mebibyte;
     const match = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(readFileSync("/proc/meminfo", "utf8"));
     if (!match) throw new Error("Linux MemAvailable is unavailable for QEMU admission.");
@@ -500,7 +497,9 @@ export function vmSlot(pool, config, sharedSlot, ledger) {
     held.size < config.slots &&
     ledger.memory + config.machine.memoryMiB <= pool.memoryBudgetMiB &&
     ledger.cpus + config.machine.cpus <= pool.cpuBudget &&
-    availableMemoryMiB() >= config.machine.memoryMiB + (config.driver === "hyperv" ? 8192 : 0);
+    // Virtualization.framework backs Tart guest memory on demand, so host free pages do not gate it.
+    (config.driver === "tart" ||
+      availableMemoryMiB() >= config.machine.memoryMiB + (config.driver === "hyperv" ? 8192 : 0));
   return {
     size: config.slots,
     busy: () => (canAllocate() ? held.size : config.slots),
@@ -512,7 +511,6 @@ export function vmSlot(pool, config, sharedSlot, ledger) {
       return entry[0];
     },
     async tryAcquire() {
-      if (config.driver === "tart") config.hostAvailableMemoryMiB = await macosAvailableMemoryMb();
       if (!canAllocate()) return undefined;
       const address = config.addresses.find((entry) => !held.has(entry));
       held.set(address, false);
@@ -547,7 +545,6 @@ export function vmSlot(pool, config, sharedSlot, ledger) {
 
 export async function getVmCapacity(config, slot) {
   if (!config.verified) throw new Error("The VM image has not passed startup verification.");
-  if (config.driver === "tart") config.hostAvailableMemoryMiB = await macosAvailableMemoryMb();
   const disk = await statfs(config.vmRoot, { bigint: true });
   return {
     os: config.guest.platform,

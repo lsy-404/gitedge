@@ -19,7 +19,7 @@ import {
   tartRunArguments,
   validateTartPool,
 } from "../scripts/runner-vm/tart.mjs";
-import { loadVmPools, vmSlot } from "../scripts/runner-vm.mjs";
+import { loadVmPools } from "../scripts/runner-vm.mjs";
 
 const id = "aa32f7ec-3db9-44bf-894c-1234567890ab";
 function pool() {
@@ -194,44 +194,5 @@ if(a[0]==='delete')fs.rmSync(p.join(h,'vms',a[1]),{recursive:true});
     } finally {
       await rm(root, { recursive: true });
     }
-  }
-);
-
-test("Tart admission reports cached reclaimable memory instead of treating free pages as availability", () => {
-  const config = {
-    driver: "tart",
-    slots: 1,
-    machine: { memoryMiB: 24576, cpus: 8 },
-    hostAvailableMemoryMiB: 32768,
-  };
-  const pool = { memoryBudgetMiB: 32768, cpuBudget: 10 };
-  const slot = vmSlot(pool, config, { subscribe() {} }, { memory: 0, cpus: 0 });
-  assert.equal(slot.busy(), 0);
-  config.hostAvailableMemoryMiB = 16384;
-  assert.equal(slot.busy(), 1);
-});
-
-test(
-  "the first Tart capacity report refreshes host available memory before reporting busy",
-  { skip: !mac },
-  async () => {
-    const { getVmCapacity } = await import("../scripts/runner-vm.mjs");
-    const config = {
-      driver: "tart",
-      slots: 1,
-      vmRoot: os.tmpdir(),
-      guest: { platform: "macos", arch: "arm64" },
-      machine: { memoryMiB: 24576, cpus: 8 },
-      verified: { tools: ["node"], memFreeMb: 16000, diskFreeMb: 1000 },
-    };
-    const slot = vmSlot(
-      { memoryBudgetMiB: 32768, cpuBudget: 10 },
-      config,
-      { subscribe() {} },
-      { memory: 0, cpus: 0 }
-    );
-    const capacity = await getVmCapacity(config, slot);
-    assert(Number.isFinite(config.hostAvailableMemoryMiB));
-    assert.equal(capacity.busy, config.hostAvailableMemoryMiB >= 24576 ? 0 : 1);
   }
 );
