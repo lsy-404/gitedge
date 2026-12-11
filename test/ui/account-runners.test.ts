@@ -268,7 +268,7 @@ describe("AccountRunners", () => {
     expect(signingProfiles).toHaveBeenCalledWith("account-runner");
   });
 
-  it("approves a named Runner profile and installs Windows credentials without rendering the secret", async () => {
+  it("approves a named Runner profile", async () => {
     const profile = {
       name: "release",
       revision: "a".repeat(40),
@@ -279,54 +279,12 @@ describe("AccountRunners", () => {
       approvedAt: Date.now(),
     };
     vi.spyOn(api, "signingProfiles").mockResolvedValue({ profiles: [profile] });
-    vi.spyOn(api, "signingCredentialStatus").mockImplementation(async (_id, name, platform) => ({
-      name,
-      revision: profile.revision,
-      platform,
-      configured: false,
-      updatedAt: null,
-    }));
     const approveProfile = vi.spyOn(api, "approveSigningProfile").mockResolvedValue(profile);
-    const install = vi
-      .spyOn(api, "installSigningCredentials")
-      .mockImplementation(async (_id, name, platform) => ({
-        name,
-        revision: profile.revision,
-        platform,
-        configured: true,
-        updatedAt: Date.now(),
-      }));
     const mounted = await mountAt("/_verify/signing-profiles", "/_verify/signing-profiles", () =>
       h(AccountRunnerSigningProfiles, { repositoryId: "runner-repository" })
     );
     await settle();
     expect(mounted.root.textContent).toContain(".github/workflows/sign.yml");
-    findButton(mounted.root, "Enter Windows credentials").click();
-    await settle();
-    const windowsFields = {
-      tenant: mounted.root.querySelector<HTMLInputElement>(
-        "#runner-signing-windows-tenant-release"
-      )!,
-      client: mounted.root.querySelector<HTMLInputElement>(
-        "#runner-signing-windows-client-release"
-      )!,
-      secret: mounted.root.querySelector<HTMLInputElement>(
-        "#runner-signing-windows-secret-release"
-      )!,
-    };
-    fill(windowsFields.tenant, "11111111-1111-4111-8111-111111111111");
-    fill(windowsFields.client, "22222222-2222-4222-8222-222222222222");
-    fill(windowsFields.secret, "test-client-secret");
-    submit(mounted.root.querySelector<HTMLFormElement>(".windows-credentials-form")!);
-    await settle();
-    expect(install).toHaveBeenCalledWith("runner-repository", "release", "windows", {
-      tenant_id: "11111111-1111-4111-8111-111111111111",
-      client_id: "22222222-2222-4222-8222-222222222222",
-      client_secret: "test-client-secret",
-    });
-    expect(mounted.root.querySelector(".windows-credentials-form")).toBeNull();
-    expect(mounted.root.textContent).not.toContain("test-client-secret");
-
     const name = mounted.root.querySelector<HTMLInputElement>("#runner-signing-profile-name")!;
     name.value = "release";
     name.dispatchEvent(new Event("input", { bubbles: true }));
@@ -393,7 +351,7 @@ describe("AccountRunners", () => {
     expect(mounted.root.textContent).toContain("No GitHub token is saved.");
   });
 
-  it("retries Windows credential installation after recent-auth confirmation", async () => {
+  it("retries profile approval after recent-auth confirmation", async () => {
     const profile = {
       name: "release",
       revision: "a".repeat(40),
@@ -404,23 +362,10 @@ describe("AccountRunners", () => {
       approvedAt: Date.now(),
     };
     vi.spyOn(api, "signingProfiles").mockResolvedValue({ profiles: [profile] });
-    vi.spyOn(api, "signingCredentialStatus").mockImplementation(async (_id, name, platform) => ({
-      name,
-      revision: profile.revision,
-      platform,
-      configured: false,
-      updatedAt: null,
-    }));
-    const install = vi
-      .spyOn(api, "installSigningCredentials")
+    const approveProfile = vi
+      .spyOn(api, "approveSigningProfile")
       .mockRejectedValueOnce(new ApiError(403, "reauth", "reauth_required"))
-      .mockResolvedValue({
-        name: profile.name,
-        revision: profile.revision,
-        platform: "windows",
-        configured: true,
-        updatedAt: Date.now(),
-      });
+      .mockResolvedValue(profile);
     vi.spyOn(api, "security").mockResolvedValue({
       passwordEnabled: true,
       email: null,
@@ -439,23 +384,14 @@ describe("AccountRunners", () => {
       h(AccountRunnerSigningProfiles, { repositoryId: "runner-repository" })
     );
     await settle();
-    findButton(mounted.root, "Enter Windows credentials").click();
+    const name = mounted.root.querySelector<HTMLInputElement>("#runner-signing-profile-name")!;
+    name.value = "release";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    name.dispatchEvent(new Event("change", { bubbles: true }));
     await settle();
-    fill(
-      mounted.root.querySelector<HTMLInputElement>("#runner-signing-windows-tenant-release")!,
-      "11111111-1111-4111-8111-111111111111"
-    );
-    fill(
-      mounted.root.querySelector<HTMLInputElement>("#runner-signing-windows-client-release")!,
-      "22222222-2222-4222-8222-222222222222"
-    );
-    fill(
-      mounted.root.querySelector<HTMLInputElement>("#runner-signing-windows-secret-release")!,
-      "test-client-secret"
-    );
-    submit(mounted.root.querySelector<HTMLFormElement>(".windows-credentials-form")!);
+    findButton(mounted.root, "Approve profile").click();
     await settle();
-    expect(install).toHaveBeenCalledTimes(1);
+    expect(approveProfile).toHaveBeenCalledTimes(1);
     expect(mounted.root.textContent).toContain("Confirm it is you");
 
     fill(
@@ -468,25 +404,12 @@ describe("AccountRunners", () => {
       method: "password",
       password: "recent-auth-test",
     });
-    expect(install).toHaveBeenCalledTimes(2);
-    expect(install).toHaveBeenLastCalledWith("runner-repository", "release", "windows", {
-      tenant_id: "11111111-1111-4111-8111-111111111111",
-      client_id: "22222222-2222-4222-8222-222222222222",
-      client_secret: "test-client-secret",
-    });
-    expect(mounted.root.querySelector(".windows-credentials-form")).toBeNull();
-    expect(mounted.root.textContent).not.toContain("test-client-secret");
+    expect(approveProfile).toHaveBeenCalledTimes(2);
+    expect(approveProfile).toHaveBeenLastCalledWith("runner-repository", "release");
   });
 
   it("keeps a profile approval failure visible without treating the profile as approved", async () => {
     vi.spyOn(api, "signingProfiles").mockResolvedValue({ profiles: [] });
-    vi.spyOn(api, "signingCredentialStatus").mockResolvedValue({
-      name: "release",
-      revision: "a".repeat(40),
-      platform: "windows",
-      configured: false,
-      updatedAt: null,
-    });
     const approveProfile = vi
       .spyOn(api, "approveSigningProfile")
       .mockRejectedValue(new Error("Runner workflow YAML is unavailable."));

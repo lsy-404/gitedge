@@ -1,13 +1,11 @@
 import { z } from "zod";
 import {
-  SIGNING_APPLE_CREDENTIAL_KINDS,
   SigningAppleTeamStatusSchema,
   SigningApplicationEntrySchema,
   SigningProfileSchema,
   SigningTrustedSourcesSchema,
   SIGNING_IPA_MAX_BYTES,
   type SigningProfile,
-  type SigningAppleCredentialKind,
   type SigningAppleTeamSettings,
   type SigningAppleTeamStatus,
   type SigningApplication,
@@ -27,14 +25,10 @@ import {
   digest,
   githubJson,
   githubRunSchema,
-  openEnvelope,
-  readProfile,
   readRunnerWorkflow,
-  sealEnvelope,
   sourceTokenAccount,
   storedSourceCredential,
-  teamCredentialAad,
-  teamCredentialSchemas,
+  readSigningCredential,
   verifyGitHubOidcToken,
 } from "./services";
 import type { SigningEnv } from "./types";
@@ -194,24 +188,13 @@ export async function appleTeamStatus(
   ownerId: string,
   repositoryId: string
 ): Promise<SigningAppleTeamStatus> {
-  const credentials = await env.DB.prepare(
-    `SELECT kind,updated_at FROM actions_signing_team_credentials WHERE owner_id=? AND repository_id=?`
-  )
-    .bind(ownerId, repositoryId)
-    .all<{ kind: string; updated_at: number }>();
   const profiles = await env.DB.prepare(
     `SELECT bundle_id,source,expires_at,updated_at FROM actions_signing_apple_profiles WHERE owner_id=? AND repository_id=? ORDER BY bundle_id LIMIT ?`
   )
     .bind(ownerId, repositoryId, MAX_APPLE_PROFILES)
     .all<{ bundle_id: string; source: string; expires_at: number | null; updated_at: number }>();
-  const updated = new Map((credentials.results ?? []).map((row) => [row.kind, row.updated_at]));
   return SigningAppleTeamStatusSchema.parse({
     settings: await appleTeamSettings(env, ownerId, repositoryId),
-    credentials: SIGNING_APPLE_CREDENTIAL_KINDS.map((kind) => ({
-      kind,
-      configured: updated.has(kind),
-      updatedAt: updated.get(kind) ?? null,
-    })),
     profiles: (profiles.results ?? []).map((row) => ({
       bundleId: row.bundle_id,
       source: row.source,
@@ -271,121 +254,6 @@ export async function saveAppleTeamSettings(
     .bind(user.id, repositoryId, JSON.stringify(settings), Date.now())
     .run();
   return appleTeamStatus(env, user.id, repositoryId);
-}
-
-export async function installTeamCredential(
-  env: SigningEnv,
-  ownerId: string,
-  repositoryId: string,
-  kind: SigningAppleCredentialKind,
-  value: unknown
-): Promise<void> {
-  const safe = teamCredentialSchemas[kind].parse(value);
-  const envelope = await sealEnvelope(env, safe, teamCredentialAad(ownerId, repositoryId, kind));
-  await env.DB.prepare(
-    `INSERT INTO actions_signing_team_credentials(owner_id,repository_id,kind,ciphertext,updated_at) VALUES(?,?,?,?,?)
-    ON CONFLICT(owner_id,repository_id,kind) DO UPDATE SET ciphertext=excluded.ciphertext,updated_at=excluded.updated_at`
-  )
-    .bind(ownerId, repositoryId, kind, envelope, Date.now())
-    .run();
-}
-
-const TEAM_CREDENTIAL_SOURCE = {
-  "apple-development": "ios",
-  "apple-developer-id": "macos",
-  "apple-connect": "macos",
-} as const satisfies Record<SigningAppleCredentialKind, string>;
-
-/** Copies the matching part of an approved profile's own credentials into the team storage, without exposing it. */
-export async function importTeamCredential(
-  env: SigningEnv,
-  ownerId: string,
-  repositoryId: string,
-  kind: SigningAppleCredentialKind,
-  profileName: string
-): Promise<void> {
-  const platform = TEAM_CREDENTIAL_SOURCE[kind];
-  const [profile, settings] = await Promise.all([
-    readProfile(env, ownerId, repositoryId, profileName),
-    appleTeamSettings(env, ownerId, repositoryId),
-  ]);
-  if (!profile || profile.platform !== platform)
-    throw new ApplicationError(
-      404,
-      "signing_profile_not_found",
-      "No approved profile of that platform has this name."
-    );
-  if (!settings || profile.policy.teamId !== settings.teamId)
-    throw new ApplicationError(
-      409,
-      "signing_profile_team_mismatch",
-      "The profile does not belong to the saved Apple team."
-    );
-  const row = await env.DB.prepare(
-    `SELECT ciphertext FROM actions_signing_credentials WHERE owner_id=? AND repository_id=? AND profile_revision=? AND platform=?`
-  )
-    .bind(ownerId, repositoryId, profile.revision, platform)
-    .first<{ ciphertext: string }>();
-  if (!row)
-    throw new ApplicationError(
-      409,
-      "signing_profile_credentials_missing",
-      "The profile has no credentials installed."
-    );
-  const stored = z
-    .object({
-      certificate_p12: z.string(),
-      certificate_password: z.string(),
-      notarization: z.unknown().optional(),
-    })
-    .parse(
-      await openEnvelope(
-        env,
-        row.ciphertext,
-        `${ownerId}:${repositoryId}:${profile.revision}:${platform}`
-      )
-    );
-  const value =
-    kind === "apple-connect"
-      ? stored.notarization
-      : kind === "apple-development"
-        ? {
-            certificate_p12: stored.certificate_p12,
-            certificate_password: stored.certificate_password,
-          }
-        : stored;
-  await installTeamCredential(env, ownerId, repositoryId, kind, value);
-}
-
-export async function removeTeamCredential(
-  env: SigningEnv,
-  ownerId: string,
-  repositoryId: string,
-  kind: SigningAppleCredentialKind
-): Promise<void> {
-  await env.DB.prepare(
-    `DELETE FROM actions_signing_team_credentials WHERE owner_id=? AND repository_id=? AND kind=?`
-  )
-    .bind(ownerId, repositoryId, kind)
-    .run();
-}
-
-async function readTeamCredential<T>(
-  env: SigningEnv,
-  ownerId: string,
-  repositoryId: string,
-  kind: SigningAppleCredentialKind,
-  schema: z.ZodType<T>
-): Promise<T | null> {
-  const row = await env.DB.prepare(
-    `SELECT ciphertext FROM actions_signing_team_credentials WHERE owner_id=? AND repository_id=? AND kind=?`
-  )
-    .bind(ownerId, repositoryId, kind)
-    .first<{ ciphertext: string }>();
-  if (!row) return null;
-  return schema.parse(
-    await openEnvelope(env, row.ciphertext, teamCredentialAad(ownerId, repositoryId, kind))
-  );
 }
 
 export async function uploadAppleProfiles(
@@ -1001,23 +869,13 @@ async function provisionOutcome(
   const bundles = application.bundles;
   if (!bundles)
     return { state: "skipped", detail: "The application declares no bundles to provision." };
-  const key = await readTeamCredential(
-    env,
-    ownerId,
-    repositoryId,
-    "apple-connect",
-    teamCredentialSchemas["apple-connect"]
-  );
-  const development = await readTeamCredential(
-    env,
-    ownerId,
-    repositoryId,
-    "apple-development",
-    teamCredentialSchemas["apple-development"]
-  );
+  const [key, development] = await Promise.all([
+    readSigningCredential(env, ownerId, repositoryId, "apple-connect"),
+    readSigningCredential(env, ownerId, repositoryId, "apple-development"),
+  ]);
   const missing = [!key && "apple-connect", !development && "apple-development"].filter(Boolean);
   if (!key || !development)
-    return { state: "skipped", detail: `Missing team credentials: ${missing.join(", ")}.` };
+    return { state: "skipped", detail: `Missing signing credentials: ${missing.join(", ")}.` };
   const certificate = pkcs12LeafCertificate(
     development.certificate_p12,
     development.certificate_password
@@ -1136,7 +994,7 @@ export async function approveUploadProfile(
       "Set the Apple team's bundle prefix, or enter a bundle identifier."
     );
   const credentials = await env.DB.prepare(
-    `SELECT kind FROM actions_signing_team_credentials WHERE owner_id=? AND repository_id=? AND kind IN ('apple-development','apple-connect')`
+    `SELECT kind FROM actions_signing_global_credentials WHERE owner_id=? AND repository_id=? AND kind IN ('apple-development','apple-connect')`
   )
     .bind(user.id, repositoryId)
     .all<{ kind: string }>();

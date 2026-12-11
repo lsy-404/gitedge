@@ -1,6 +1,4 @@
 import type {
-  SigningCredentialStatus,
-  SigningCredentialPlatform,
   SigningSourceCredentialStatus,
   SigningProfileMetadata,
 } from "../../../../packages/contracts/src/signing";
@@ -12,31 +10,6 @@ export async function listSigningProfiles(repositoryId: string): Promise<Signing
 
 export async function approveSigningProfile(repositoryId: string, name: string): Promise<void> {
   await api.approveSigningProfile(repositoryId, name);
-}
-
-export async function getSigningCredentialStatus(
-  repositoryId: string,
-  name: string,
-  platform: SigningCredentialPlatform
-): Promise<SigningCredentialStatus> {
-  return api.signingCredentialStatus(repositoryId, name, platform);
-}
-
-export async function installSigningCredentials(
-  repositoryId: string,
-  name: string,
-  platform: SigningCredentialPlatform,
-  credentials: unknown
-): Promise<SigningCredentialStatus> {
-  return api.installSigningCredentials(repositoryId, name, platform, credentials);
-}
-
-export async function removeSigningCredentials(
-  repositoryId: string,
-  name: string,
-  platform: SigningCredentialPlatform
-): Promise<SigningCredentialStatus> {
-  return api.removeSigningCredentials(repositoryId, name, platform);
 }
 
 export async function getSigningSourceCredentialStatus(

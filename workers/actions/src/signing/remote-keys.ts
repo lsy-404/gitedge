@@ -184,7 +184,7 @@ export async function loadRemoteSigningKey(
   if (profile.platform === "windows") return null;
   const row = await storedCredentialRow(env, context.ownerId, context.repositoryId, profile);
   if (!row) return null;
-  const id = `${context.ownerId}/${context.repositoryId}/${profile.revision}/${profile.platform}/${row.source}/${row.updatedAt}`;
+  const id = `${context.ownerId}/${context.repositoryId}/${profile.revision}/${profile.platform}/${row.version}`;
   let loaded = cache.get(id);
   if (!loaded) {
     loaded = (async () => {

@@ -1,24 +1,9 @@
 <script setup lang="ts">
-import {
-  androidCredentialsSchema,
-  windowsCredentialsSchema,
-} from "../../../../packages/contracts/signing-native.mjs";
 import { onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import type {
-  SigningCredentialStatus,
-  SigningCredentialPlatform,
-  SigningProfileMetadata,
-} from "../../../../packages/contracts/src/signing";
+import type { SigningProfileMetadata } from "../../../../packages/contracts/src/signing";
 import { errorMessage } from "../lib/api";
-import {
-  approveSigningProfile,
-  getSigningCredentialStatus,
-  installSigningCredentials,
-  listSigningProfiles,
-  readCredentialFile,
-  removeSigningCredentials,
-} from "../lib/runnerSigning";
+import { approveSigningProfile, listSigningProfiles } from "../lib/runnerSigning";
 import { useReauthRetry } from "../lib/reauth";
 import { FluentButton } from "@platform-kit/fluent/vue";
 import NoticeBar from "./NoticeBar.vue";
@@ -26,83 +11,13 @@ import ReauthPrompt from "./ReauthPrompt.vue";
 
 const props = defineProps<{ repositoryId: string }>();
 const emit = defineEmits<{ loaded: [profiles: SigningProfileMetadata[]] }>();
-const { t, d } = useI18n();
+const { t } = useI18n();
 const reauth = useReauthRetry();
 const profileName = ref("");
 const profiles = ref<SigningProfileMetadata[]>([]);
-const statuses = ref(new Map<string, SigningCredentialStatus>());
 const loading = ref(false);
 const busy = ref<string | null>(null);
 const error = ref("");
-const windowsFormProfile = ref<string | null>(null);
-const windowsTenantId = ref("");
-const windowsClientId = ref("");
-const windowsClientSecret = ref("");
-let windowsFormGeneration = 0;
-
-function clearWindowsForm(): void {
-  windowsFormGeneration += 1;
-  windowsTenantId.value = "";
-  windowsClientId.value = "";
-  windowsClientSecret.value = "";
-  windowsFormProfile.value = null;
-}
-
-function toggleWindowsForm(profile: SigningProfileMetadata): void {
-  if (windowsFormProfile.value === profile.name) {
-    clearWindowsForm();
-    return;
-  }
-  clearWindowsForm();
-  windowsFormProfile.value = profile.name;
-}
-
-async function installWindows(profile: SigningProfileMetadata): Promise<void> {
-  if (busy.value || windowsFormProfile.value !== profile.name) return;
-  try {
-    windowsCredentialsSchema.parse({
-      tenant_id: windowsTenantId.value,
-      client_id: windowsClientId.value,
-      client_secret: windowsClientSecret.value,
-    });
-  } catch {
-    error.value = t("runnerSigningWindowsCredentialsInvalid");
-    return;
-  }
-  const generation = windowsFormGeneration;
-  const operation = async () => {
-    if (generation !== windowsFormGeneration || windowsFormProfile.value !== profile.name) return;
-    let currentCredentials: unknown;
-    try {
-      currentCredentials = windowsCredentialsSchema.parse({
-        tenant_id: windowsTenantId.value,
-        client_id: windowsClientId.value,
-        client_secret: windowsClientSecret.value,
-      });
-    } catch {
-      error.value = t("runnerSigningWindowsCredentialsInvalid");
-      return;
-    }
-    busy.value = profile.name;
-    error.value = "";
-    try {
-      const status = await installSigningCredentials(
-        props.repositoryId,
-        profile.name,
-        "windows",
-        currentCredentials
-      );
-      statuses.value = new Map(statuses.value).set(statusKey(profile.name, "windows"), status);
-      clearWindowsForm();
-    } catch (cause) {
-      if (reauth.intercept(cause, operation)) return;
-      error.value = errorMessage(cause, t);
-    } finally {
-      busy.value = null;
-    }
-  };
-  await operation();
-}
 
 async function refresh(): Promise<void> {
   loading.value = true;
@@ -110,22 +25,6 @@ async function refresh(): Promise<void> {
   try {
     profiles.value = await listSigningProfiles(props.repositoryId);
     emit("loaded", profiles.value);
-    const next = new Map<string, SigningCredentialStatus>();
-    await Promise.all(
-      profiles.value.flatMap((profile) =>
-        [profile.platform].map(async (platform) => {
-          try {
-            next.set(
-              statusKey(profile.name, platform),
-              await getSigningCredentialStatus(props.repositoryId, profile.name, platform)
-            );
-          } catch {
-            // Missing credentials remain visible as not configured.
-          }
-        })
-      )
-    );
-    statuses.value = next;
   } catch (cause) {
     if (reauth.intercept(cause, refresh)) return;
     error.value = errorMessage(cause, t);
@@ -149,79 +48,6 @@ async function approve(): Promise<void> {
   } finally {
     busy.value = null;
   }
-}
-
-async function install(
-  profile: SigningProfileMetadata,
-  platform: SigningCredentialPlatform,
-  event: Event
-): Promise<void> {
-  const input = event.currentTarget;
-  if (!(input instanceof HTMLInputElement)) return;
-  const file = input.files?.[0];
-  input.value = "";
-  if (!file) return;
-  let credentials: unknown;
-  try {
-    const values = await readCredentialFile(file);
-    credentials = values;
-    if (platform === "windows") credentials = windowsCredentialsSchema.parse(values);
-    else if (platform === "android") credentials = androidCredentialsSchema.parse(values);
-  } catch {
-    error.value = t("runnerSigningCredentialsFileInvalid");
-    return;
-  }
-  const operation = async () => {
-    busy.value = profile.name;
-    error.value = "";
-    try {
-      const status = await installSigningCredentials(
-        props.repositoryId,
-        profile.name,
-        platform,
-        credentials
-      );
-      statuses.value = new Map(statuses.value).set(statusKey(profile.name, platform), status);
-    } catch (cause) {
-      if (reauth.intercept(cause, operation)) return;
-      error.value = errorMessage(cause, t);
-    } finally {
-      busy.value = null;
-    }
-  };
-  await operation();
-}
-
-async function remove(
-  profile: SigningProfileMetadata,
-  platform: SigningCredentialPlatform
-): Promise<void> {
-  if (busy.value || !window.confirm(t("runnerSigningCredentialsRemoveConfirm"))) return;
-  const operation = async () => {
-    busy.value = profile.name;
-    error.value = "";
-    try {
-      const status = await removeSigningCredentials(props.repositoryId, profile.name, platform);
-      statuses.value = new Map(statuses.value).set(statusKey(profile.name, platform), status);
-    } catch (cause) {
-      if (reauth.intercept(cause, operation)) return;
-      error.value = errorMessage(cause, t);
-    } finally {
-      busy.value = null;
-    }
-  };
-  await operation();
-}
-
-function statusKey(name: string, platform: SigningCredentialPlatform): string {
-  return `${name}:${platform}`;
-}
-
-function statusFor(
-  profile: SigningProfileMetadata,
-  platform: SigningCredentialPlatform
-): SigningCredentialStatus | undefined {
-  return statuses.value.get(statusKey(profile.name, platform));
 }
 
 defineExpose({ refresh });
@@ -264,108 +90,6 @@ onMounted(() => void refresh());
       <div class="row-meta">
         {{ profile.workflowPath }} · {{ profile.workflowOid.slice(0, 12) }}
       </div>
-      <div class="row-meta">
-        {{
-          t("runnerSigningPlatformCredential", {
-            status: statusFor(profile, profile.platform)?.configured
-              ? t("runnerSigningCredentialConfigured")
-              : t("runnerSigningCredentialMissing"),
-          })
-        }}<template v-if="statusFor(profile, profile.platform)?.source === 'team'">
-          · {{ t("runnerSigningCredentialTeam") }}</template
-        >
-        <span v-if="statusFor(profile, profile.platform)?.updatedAt">
-          · {{ d(new Date(statusFor(profile, profile.platform)!.updatedAt!), "long") }}</span
-        >
-      </div>
-      <p v-if="profile.platform === 'windows'" class="row-meta">
-        {{ t("runnerSigningWindowsCredentialsHelp") }}
-      </p>
-      <p v-else-if="profile.platform === 'android'" class="row-meta">
-        {{ t("runnerSigningAndroidCredentialsHelp") }}
-      </p>
-      <div v-if="profile.platform === 'windows'" class="profile-actions">
-        <FluentButton type="button" :disabled="busy !== null" @click="toggleWindowsForm(profile)">{{
-          windowsFormProfile === profile.name
-            ? t("runnerSigningWindowsCredentialsCancel")
-            : t("runnerSigningWindowsCredentialsInstall")
-        }}</FluentButton>
-        <FluentButton
-          v-if="statusFor(profile, profile.platform)?.configured"
-          type="button"
-          tone="danger"
-          :busy="busy === profile.name"
-          :disabled="busy !== null"
-          @click="remove(profile, profile.platform)"
-          >{{ t("runnerSigningCredentialsRemove") }}</FluentButton
-        >
-      </div>
-      <form
-        v-if="profile.platform === 'windows' && windowsFormProfile === profile.name"
-        class="windows-credentials-form"
-        @submit.prevent="installWindows(profile)"
-      >
-        <label :for="`runner-signing-windows-tenant-${profile.name}`">tenant_id</label>
-        <input
-          :id="`runner-signing-windows-tenant-${profile.name}`"
-          v-model.trim="windowsTenantId"
-          autocomplete="off"
-          spellcheck="false"
-          required
-          :disabled="busy !== null"
-        />
-        <label :for="`runner-signing-windows-client-${profile.name}`">client_id</label>
-        <input
-          :id="`runner-signing-windows-client-${profile.name}`"
-          v-model.trim="windowsClientId"
-          autocomplete="off"
-          spellcheck="false"
-          required
-          :disabled="busy !== null"
-        />
-        <label :for="`runner-signing-windows-secret-${profile.name}`">client_secret</label>
-        <input
-          :id="`runner-signing-windows-secret-${profile.name}`"
-          v-model="windowsClientSecret"
-          type="password"
-          autocomplete="new-password"
-          spellcheck="false"
-          required
-          :disabled="busy !== null"
-        />
-        <div class="profile-actions">
-          <FluentButton
-            type="submit"
-            tone="primary"
-            :busy="busy === profile.name"
-            :disabled="busy !== null"
-            >{{ t("runnerSigningWindowsCredentialsSave") }}</FluentButton
-          >
-          <FluentButton type="button" :disabled="busy !== null" @click="clearWindowsForm">
-            {{ t("runnerSigningWindowsCredentialsCancel") }}
-          </FluentButton>
-        </div>
-      </form>
-      <div v-else-if="profile.platform !== 'windows'" class="profile-actions">
-        <label class="file-button">
-          {{ t("runnerSigningCredentialsInstall") }}
-          <input
-            type="file"
-            accept="application/json,.json"
-            :disabled="busy !== null"
-            @change="install(profile, profile.platform, $event)"
-          />
-        </label>
-        <FluentButton
-          v-if="statusFor(profile, profile.platform)?.configured"
-          type="button"
-          tone="danger"
-          :busy="busy === profile.name"
-          :disabled="busy !== null"
-          @click="remove(profile, profile.platform)"
-          >{{ t("runnerSigningCredentialsRemove") }}</FluentButton
-        >
-      </div>
     </article>
     <p v-if="!loading && !profiles.length" class="row-meta">
       {{ t("runnerSigningProfilesEmpty") }}
@@ -384,8 +108,7 @@ onMounted(() => void refresh());
   margin: 0;
 }
 .profile-approval,
-.signing-profile,
-.windows-credentials-form {
+.signing-profile {
   display: grid;
   gap: 0.5rem;
 }
@@ -404,39 +127,5 @@ onMounted(() => void refresh());
 .signing-profile {
   border-top: 1px solid var(--color-border, #d1d5db);
   padding-top: 0.65rem;
-}
-.profile-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-  flex-wrap: wrap;
-}
-.windows-credentials-form {
-  grid-template-columns: minmax(8rem, auto) minmax(12rem, 1fr);
-  align-items: center;
-  max-width: 38rem;
-}
-.windows-credentials-form input {
-  min-height: 2.5rem;
-  padding: 0.4rem 0.6rem;
-}
-.windows-credentials-form .profile-actions {
-  grid-column: 1 / -1;
-}
-.file-button {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.25rem;
-  padding: 0.4rem 0.7rem;
-  border: 1px solid var(--color-border, #d1d5db);
-  border-radius: 0.35rem;
-  cursor: pointer;
-}
-.file-button input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
 }
 </style>

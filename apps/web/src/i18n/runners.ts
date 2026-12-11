@@ -198,14 +198,13 @@ export const runnerMessages = {
     runnerSigningProfilesTitle: "签名配置",
 
     runnerSigningProfilesDescription:
-      "批准 Runner 仓库中的签名工作流，并管理加密保存的平台凭据。签名任务使用已登记的通用 runner。",
+      "批准 Runner 仓库中的签名工作流。签名任务使用已登记的通用 runner。",
     runnerSigningProfileName: "配置名称",
     runnerSigningProfileNameExample: "release",
     runnerSigningProfileApprove: "批准配置",
     runnerSigningProfilePathHint:
       "配置文件路径：.gitedge/signing/[名称].yml。更改工作流后需要重新批准。",
     runnerSigningProfilesEmpty: "尚未批准签名配置。",
-    runnerSigningPlatformCredential: "平台凭据：{status}",
     runnerAccessTitle: "访问",
     runnerAccessEmpty: "尚未保存 GitHub 令牌。",
     runnerAccessTokenName: "GitHub 令牌",
@@ -215,23 +214,12 @@ export const runnerMessages = {
     runnerAccessTokenInvalid: "GitHub 拒绝了此令牌。",
     runnerSigningCredentialConfigured: "已加密保存",
     runnerSigningCredentialMissing: "未安装",
-    runnerSigningCredentialsInstall: "从 JSON 安装凭据",
-    runnerSigningWindowsCredentialsHelp:
-      "输入 Azure 应用的 tenant_id、client_id 和 client_secret。凭据由服务端加密保存，并按任务下发。",
-    runnerSigningAndroidCredentialsHelp:
-      "JSON 包含 keystore_p12（PKCS12 密钥库的 Base64）、store_password、key_alias 和 key_password。签名后的证书指纹必须与配置中的 certificate_sha256 一致。",
-    runnerSigningWindowsCredentialsInstall: "输入 Windows 凭据",
-    runnerSigningWindowsCredentialsSave: "加密保存凭据",
-    runnerSigningWindowsCredentialsCancel: "取消",
-    runnerSigningWindowsCredentialsInvalid: "请输入有效的 tenant_id、client_id 和 client_secret。",
     runnerSigningSourceToken: "GitHub 个人访问令牌（PAT）",
     runnerSigningSourceSave: "保存令牌",
     runnerSigningSourceRemove: "撤销令牌",
     runnerSigningSourceRemoveConfirm: "撤销此账户的 GitHub 令牌？",
-    runnerSigningCredentialsRemove: "撤销凭据",
-    runnerSigningCredentialsRemoveConfirm: "删除此配置的已加密凭据？",
+    runnerSigningCredentialsRemoveConfirm: "删除此凭据？",
     runnerSigningCredentialsFileInvalid: "请选择不超过 64 KiB 的有效 JSON 对象文件。",
-    runnerSigningCredentialTeam: "团队凭据",
     signingApplicationsTitle: "签名申请",
     signingApplicationsEmpty: "受信任仓库提交的签名申请会显示在这里。",
     signingApplicationState_pending: "待批准",
@@ -264,7 +252,6 @@ export const runnerMessages = {
     signingTrustedAuthorize: "授权",
     signingAppleTitle: "Apple 团队",
     signingAppleTeamId: "团队 ID",
-    signingAppleImport: "从 profile 导入",
     signingAppleBundlePrefix: "Bundle ID 前缀",
     signingAppleBundlePrefixHint: "上传 IPA 时替换原 Bundle ID 的第一段",
     signingAppleWorkflowPath: "签名工作流",
@@ -272,11 +259,15 @@ export const runnerMessages = {
     signingAppleWorkflowOid: "工作流提交（40 位）",
     signingAppleTimeout: "超时（分钟）",
     signingAppleSettingsInvalid: "请检查团队 ID、Bundle ID 前缀、工作流路径、提交和超时。",
-    signingAppleCredentials: "团队凭据",
     signingAppleProfiles: "预配描述文件",
     signingAppleKind_development: "Apple Development",
     signingAppleKind_developerId: "Developer ID",
     signingAppleKind_connect: "App Store Connect",
+    signingCredentialsTitle: "签名凭据",
+    signingCredentialsDescription:
+      "整个 Runner 仓库共用一组加密保存的签名凭据。上传包含对应字段的 JSON 文件即可替换。",
+    signingCredentialKind_windows: "Windows（Azure）",
+    signingCredentialKind_android: "Android 密钥库",
     signingAppleUpload: "上传",
     signingAppleRemove: "移除",
     signingAppleExpires: "到期 {date}",
@@ -290,8 +281,6 @@ export const runnerMessages = {
     signingErrorSourceNotTrusted: "该来源仓库未被信任。请先在受信任来源中授权。",
     signingErrorProfileNameTaken: "已有同名签名配置。",
     signingErrorAppleTeamUnconfigured: "请先保存 Apple 团队设置。",
-    signingErrorProfileTeamMismatch: "该 profile 不属于已保存的 Apple 团队。",
-    signingErrorProfileCredentialsMissing: "该 profile 没有安装凭据。",
     signingErrorBundlePrefixUnconfigured:
       "请在 Apple 团队设置中填写 Bundle ID 前缀，或填写目标 Bundle ID。",
     signingErrorApplicationLimit: "待处理的签名申请已达上限，请先处理现有申请。",
@@ -299,7 +288,7 @@ export const runnerMessages = {
     signingErrorNotPending: "该申请已被处理或取代，列表已刷新。",
     signingErrorNotCurrent: "该申请已不是当前版本，请刷新后重试。",
     signingErrorTeamCredentialsMissing:
-      "请先在 Apple 团队中配置 apple-development 与 apple-connect 凭据。",
+      "请先在签名凭据中配置 apple-development 与 apple-connect 凭据。",
     signingIpaTitle: "签名 IPA",
     signingIpaDescription:
       "上传 .ipa 即可。GitEdge 使用 Apple 团队的开发证书重新签名，应用及其扩展的描述文件通过 App Store Connect 自动创建。",
@@ -527,14 +516,13 @@ export const runnerMessages = {
     runnerSigningProfilesTitle: "Signing profiles",
 
     runnerSigningProfilesDescription:
-      "Approve signing workflows from the Runner repository and manage encrypted platform credentials. Signing jobs use registered generic runners.",
+      "Approve signing workflows from the Runner repository. Signing jobs use registered generic runners.",
     runnerSigningProfileName: "Profile name",
     runnerSigningProfileNameExample: "release",
     runnerSigningProfileApprove: "Approve profile",
     runnerSigningProfilePathHint:
       "Profile file: .gitedge/signing/[name].yml. Workflow changes require approval again.",
     runnerSigningProfilesEmpty: "No signing profiles are approved.",
-    runnerSigningPlatformCredential: "Platform credentials: {status}",
     runnerAccessTitle: "Access",
     runnerAccessEmpty: "No GitHub token is saved.",
     runnerAccessTokenName: "GitHub token",
@@ -544,24 +532,12 @@ export const runnerMessages = {
     runnerAccessTokenInvalid: "GitHub rejected this token.",
     runnerSigningCredentialConfigured: "Encrypted and stored",
     runnerSigningCredentialMissing: "Not installed",
-    runnerSigningCredentialsInstall: "Install credentials from JSON",
-    runnerSigningWindowsCredentialsHelp:
-      "Enter the Azure application's tenant_id, client_id, and client_secret. Credentials are encrypted on the server and delivered per task.",
-    runnerSigningAndroidCredentialsHelp:
-      "The JSON holds keystore_p12 (the PKCS12 keystore in Base64), store_password, key_alias, and key_password. The signing certificate fingerprint must match certificate_sha256 in the profile.",
-    runnerSigningWindowsCredentialsInstall: "Enter Windows credentials",
-    runnerSigningWindowsCredentialsSave: "Encrypt and save credentials",
-    runnerSigningWindowsCredentialsCancel: "Cancel",
-    runnerSigningWindowsCredentialsInvalid:
-      "Enter a valid tenant_id, client_id, and client_secret.",
     runnerSigningSourceToken: "GitHub personal access token (PAT)",
     runnerSigningSourceSave: "Save token",
     runnerSigningSourceRemove: "Revoke token",
     runnerSigningSourceRemoveConfirm: "Revoke this account's GitHub token?",
-    runnerSigningCredentialsRemove: "Revoke credentials",
-    runnerSigningCredentialsRemoveConfirm: "Delete the encrypted credentials for this profile?",
+    runnerSigningCredentialsRemoveConfirm: "Delete this credential?",
     runnerSigningCredentialsFileInvalid: "Choose a valid JSON object file no larger than 64 KiB.",
-    runnerSigningCredentialTeam: "Team credentials",
     signingApplicationsTitle: "Signing applications",
     signingApplicationsEmpty: "Applications submitted by trusted repositories appear here.",
     signingApplicationState_pending: "Pending",
@@ -594,7 +570,6 @@ export const runnerMessages = {
     signingTrustedAuthorize: "Authorize",
     signingAppleTitle: "Apple team",
     signingAppleTeamId: "Team ID",
-    signingAppleImport: "Import from profile",
     signingAppleBundlePrefix: "Bundle ID prefix",
     signingAppleBundlePrefixHint: "Replaces the first segment of an uploaded IPA's bundle ID",
     signingAppleWorkflowPath: "Signing workflow",
@@ -603,11 +578,15 @@ export const runnerMessages = {
     signingAppleTimeout: "Timeout (minutes)",
     signingAppleSettingsInvalid:
       "Check the team ID, bundle ID prefix, workflow path, commit and timeout.",
-    signingAppleCredentials: "Team credentials",
     signingAppleProfiles: "Provisioning profiles",
     signingAppleKind_development: "Apple Development",
     signingAppleKind_developerId: "Developer ID",
     signingAppleKind_connect: "App Store Connect",
+    signingCredentialsTitle: "Signing credentials",
+    signingCredentialsDescription:
+      "One encrypted set of signing credentials is shared by the whole Runner repository. Upload a JSON file with the matching fields to replace it.",
+    signingCredentialKind_windows: "Windows (Azure)",
+    signingCredentialKind_android: "Android keystore",
     signingAppleUpload: "Upload",
     signingAppleRemove: "Remove",
     signingAppleExpires: "Expires {date}",
@@ -622,8 +601,6 @@ export const runnerMessages = {
       "The source repository is not trusted. Authorize it under Trusted sources first.",
     signingErrorProfileNameTaken: "A signing profile with this name already exists.",
     signingErrorAppleTeamUnconfigured: "Save the Apple team settings first.",
-    signingErrorProfileTeamMismatch: "The profile does not belong to the saved Apple team.",
-    signingErrorProfileCredentialsMissing: "The profile has no credentials installed.",
     signingErrorBundlePrefixUnconfigured:
       "Set the bundle ID prefix in the Apple team settings, or enter a target bundle ID.",
     signingErrorApplicationLimit:
@@ -634,7 +611,7 @@ export const runnerMessages = {
       "This application was already decided or replaced. The list is refreshed.",
     signingErrorNotCurrent: "This application is no longer current. Refresh and try again.",
     signingErrorTeamCredentialsMissing:
-      "Configure the apple-development and apple-connect credentials in the Apple team first.",
+      "Configure the apple-development and apple-connect credentials in Signing credentials first.",
     signingIpaTitle: "Sign an IPA",
     signingIpaDescription:
       "Upload an .ipa. GitEdge re-signs it with the Apple team's development certificate; profiles for the app and its extensions are created automatically through App Store Connect.",

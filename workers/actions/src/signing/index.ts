@@ -1,10 +1,9 @@
 import {
   SigningMachineContextSchema,
   SigningPlatformSchema,
-  SigningCredentialPlatformSchema,
   SigningProfileMetadataSchema,
   SigningProfileSchema,
-  SigningAppleCredentialKindSchema,
+  SigningCredentialKindSchema,
   SigningAppleTeamSettingsSchema,
   SigningApplicationSchema,
   SigningReconcileDispatchSchema,
@@ -43,26 +42,23 @@ import {
   applySigningApplication,
   approveApplication,
   approveUploadProfile,
-  importTeamCredential,
-  installTeamCredential,
   listApplications,
   provisionApplication,
   rejectApplication,
   removeAppleProfile,
-  removeTeamCredential,
   removeTrustedSource,
   saveAppleTeamSettings,
   trustedSources,
   uploadAppleProfiles,
 } from "./applications";
 import {
-  installSigningCredentials,
+  installSigningCredential,
   installSigningSourceCredential,
   listApprovedProfiles,
-  removeSigningCredentials,
+  removeSigningCredential,
   removeSigningSourceCredential,
   saveApprovedProfile,
-  signingCredentialStatus,
+  signingCredentialsStatus,
   signingSourceCredentialStatus,
   notarizationDiagnostics,
 } from "./services";
@@ -75,13 +71,7 @@ import {
   iosAuthorizeInputSchema,
   manifestSchema,
 } from "../../../../packages/contracts/signing-native.mjs";
-export {
-  createSigningExecutionHooks,
-  installSigningCredentials,
-  listApprovedProfiles,
-  removeSigningCredentials,
-  saveApprovedProfile,
-} from "./services";
+export { createSigningExecutionHooks, listApprovedProfiles, saveApprovedProfile } from "./services";
 
 export { SigningCoordinator };
 export type { SigningEnv, SigningExecutionHooks, SigningQueueInput } from "./types";
@@ -869,64 +859,6 @@ export async function handleSigningRoute(
           201
         );
       }
-      if (
-        path.length === 4 &&
-        path[3] === "credentials" &&
-        (request.method === "GET" || request.method === "POST" || request.method === "DELETE")
-      ) {
-        const profileName = path[2]!;
-        if (request.method === "GET") {
-          const platformParam = url.searchParams.get("platform");
-          const platform = platformParam
-            ? SigningCredentialPlatformSchema.parse(platformParam)
-            : undefined;
-          const status = await signingCredentialStatus(
-            env,
-            user.id,
-            repository.id,
-            profileName,
-            platform
-          );
-          return status
-            ? dataResponse(status)
-            : errorResponse(404, "not_found", "Signing profile was not found.");
-        }
-        const authenticationError = recentHumanError(user);
-        if (authenticationError) return authenticationError;
-        let platform;
-        if (request.method === "POST") {
-          const body = z
-            .object({ platform: SigningCredentialPlatformSchema, credentials: z.unknown() })
-            .strict()
-            .parse(await readJsonLimited(request, 1_048_576));
-          platform = body.platform;
-          await installSigningCredentials(
-            env,
-            user.id,
-            repository.id,
-            profileName,
-            body.platform,
-            body.credentials
-          );
-        } else {
-          const body = z
-            .object({ platform: SigningCredentialPlatformSchema })
-            .strict()
-            .parse(await readJsonLimited(request, 4096));
-          platform = body.platform;
-          await removeSigningCredentials(env, user.id, repository.id, profileName, body.platform);
-        }
-        const status = await signingCredentialStatus(
-          env,
-          user.id,
-          repository.id,
-          profileName,
-          platform
-        );
-        return status
-          ? dataResponse(status)
-          : errorResponse(404, "not_found", "Signing profile was not found.");
-      }
       return errorResponse(
         405,
         "method_not_allowed",
@@ -973,7 +905,12 @@ export async function handleSigningRoute(
         executionHooks
       );
     }
-    if (path[1] === "trusted-sources" || path[1] === "apple-team" || path[1] === "applications")
+    if (
+      path[1] === "trusted-sources" ||
+      path[1] === "credentials" ||
+      path[1] === "apple-team" ||
+      path[1] === "applications"
+    )
       return await handleApplicationRoute(request, env, user, url, path);
     if (path[1] !== "requests")
       return errorResponse(404, "not_found", "Signing endpoint was not found.");
@@ -1351,40 +1288,29 @@ async function handleApplicationRoute(
     return unsupported();
   }
 
+  if (path[1] === "credentials" && path.length === 2) {
+    if (method === "POST") {
+      const body = z
+        .object({ kind: SigningCredentialKindSchema, credentials: z.unknown() })
+        .strict()
+        .parse(await readJsonLimited(request, 1_048_576));
+      await installSigningCredential(env, user.id, repository.id, body.kind, body.credentials);
+    } else if (method === "DELETE") {
+      const body = z
+        .object({ kind: SigningCredentialKindSchema })
+        .strict()
+        .parse(await readJsonLimited(request, 4096));
+      await removeSigningCredential(env, user.id, repository.id, body.kind);
+    } else if (!read) return unsupported();
+    return dataResponse(await signingCredentialsStatus(env, user.id, repository.id));
+  }
+
   if (path[1] === "apple-team") {
     if (path.length === 2) {
       if (read) return dataResponse(await appleTeamStatus(env, user.id, repository.id));
       if (method !== "POST") return unsupported();
       const settings = SigningAppleTeamSettingsSchema.parse(await readJsonLimited(request, 8192));
       return dataResponse(await saveAppleTeamSettings(env, user, repository.id, settings));
-    }
-    if (path.length === 3 && path[2] === "credentials") {
-      if (method === "POST") {
-        const body = z
-          .object({ kind: SigningAppleCredentialKindSchema, credentials: z.unknown() })
-          .strict()
-          .parse(await readJsonLimited(request, 1_048_576));
-        await installTeamCredential(env, user.id, repository.id, body.kind, body.credentials);
-      } else if (method === "DELETE") {
-        const body = z
-          .object({ kind: SigningAppleCredentialKindSchema })
-          .strict()
-          .parse(await readJsonLimited(request, 4096));
-        await removeTeamCredential(env, user.id, repository.id, body.kind);
-      } else return unsupported();
-      return dataResponse(await appleTeamStatus(env, user.id, repository.id));
-    }
-    if (path.length === 4 && path[2] === "credentials" && path[3] === "import") {
-      if (method !== "POST") return unsupported();
-      const body = z
-        .object({
-          kind: SigningAppleCredentialKindSchema,
-          profile: SigningProfileMetadataSchema.shape.name,
-        })
-        .strict()
-        .parse(await readJsonLimited(request, 4096));
-      await importTeamCredential(env, user.id, repository.id, body.kind, body.profile);
-      return dataResponse(await appleTeamStatus(env, user.id, repository.id));
     }
     if (path.length === 3 && path[2] === "profiles") {
       if (method === "POST") {

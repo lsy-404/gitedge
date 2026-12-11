@@ -231,17 +231,6 @@ export const SigningProfileMetadataSchema = z
   .strict();
 export type SigningProfileMetadata = z.infer<typeof SigningProfileMetadataSchema>;
 
-export const SigningCredentialStatusSchema = z
-  .object({
-    name: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
-    revision: z.string().regex(/^[0-9a-f]{40}$/),
-    platform: SigningCredentialPlatformSchema,
-    configured: z.boolean(),
-    updatedAt: z.number().int().positive().nullable(),
-    source: z.enum(["profile", "team"]).nullable(),
-  })
-  .strict();
-export type SigningCredentialStatus = z.infer<typeof SigningCredentialStatusSchema>;
 export const SigningSourceCredentialSchema = z
   .object({ token: z.string().min(1).max(512) })
   .strict();
@@ -448,28 +437,36 @@ export const SigningAppleTeamSettingsSchema = z
   .strict();
 export type SigningAppleTeamSettings = z.infer<typeof SigningAppleTeamSettingsSchema>;
 
-export const SIGNING_APPLE_CREDENTIAL_KINDS = [
+export const SIGNING_CREDENTIAL_KINDS = [
   "apple-development",
   "apple-developer-id",
   "apple-connect",
+  "windows",
+  "android",
 ] as const;
-export const SigningAppleCredentialKindSchema = z.enum(SIGNING_APPLE_CREDENTIAL_KINDS);
-export type SigningAppleCredentialKind = z.infer<typeof SigningAppleCredentialKindSchema>;
+export const SigningCredentialKindSchema = z.enum(SIGNING_CREDENTIAL_KINDS);
+export type SigningCredentialKind = z.infer<typeof SigningCredentialKindSchema>;
 
-export const SigningAppleTeamStatusSchema = z
+export const SigningCredentialsStatusSchema = z
   .object({
-    settings: SigningAppleTeamSettingsSchema.nullable(),
     credentials: z
       .array(
         z
           .object({
-            kind: SigningAppleCredentialKindSchema,
+            kind: SigningCredentialKindSchema,
             configured: z.boolean(),
             updatedAt: z.number().int().positive().nullable(),
           })
           .strict()
       )
-      .length(SIGNING_APPLE_CREDENTIAL_KINDS.length),
+      .length(SIGNING_CREDENTIAL_KINDS.length),
+  })
+  .strict();
+export type SigningCredentialsStatus = z.infer<typeof SigningCredentialsStatusSchema>;
+
+export const SigningAppleTeamStatusSchema = z
+  .object({
+    settings: SigningAppleTeamSettingsSchema.nullable(),
     profiles: z
       .array(
         z

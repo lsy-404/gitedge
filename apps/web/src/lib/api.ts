@@ -81,14 +81,13 @@ import type {
   RunnerSettings,
 } from "../../../../packages/contracts/src/runners";
 import type {
-  SigningCredentialStatus,
-  SigningCredentialPlatform,
+  SigningCredentialsStatus,
+  SigningCredentialKind,
   SigningSourceCredentialStatus,
   SigningProfileMetadata,
   SigningTrustedSources,
   SigningAppleTeamSettings,
   SigningAppleTeamStatus,
-  SigningAppleCredentialKind,
   SigningApplicationEntry,
 } from "../../../../packages/contracts/src/signing";
 import type { PagesSettings, UpdatePagesInput } from "../../../../packages/contracts/src/pages";
@@ -806,33 +805,6 @@ export const api = {
       `/api/actions/signing/profiles?repositoryId=${encodeURIComponent(repositoryId)}`,
       { method: "POST", body: JSON.stringify({ name }) }
     ),
-  signingCredentialStatus: (
-    repositoryId: string,
-    name: string,
-    platform: SigningCredentialPlatform
-  ) =>
-    request<SigningCredentialStatus>(
-      `/api/actions/signing/profiles/${encodeURIComponent(name)}/credentials?repositoryId=${encodeURIComponent(repositoryId)}&platform=${encodeURIComponent(platform)}`
-    ),
-  installSigningCredentials: (
-    repositoryId: string,
-    name: string,
-    platform: SigningCredentialPlatform,
-    credentials: unknown
-  ) =>
-    request<SigningCredentialStatus>(
-      `/api/actions/signing/profiles/${encodeURIComponent(name)}/credentials?repositoryId=${encodeURIComponent(repositoryId)}`,
-      { method: "POST", body: JSON.stringify({ platform, credentials }) }
-    ),
-  removeSigningCredentials: (
-    repositoryId: string,
-    name: string,
-    platform: SigningCredentialPlatform
-  ) =>
-    request<SigningCredentialStatus>(
-      `/api/actions/signing/profiles/${encodeURIComponent(name)}/credentials?repositoryId=${encodeURIComponent(repositoryId)}`,
-      { method: "DELETE", body: JSON.stringify({ platform }) }
-    ),
   signingSourceCredentialStatus: (repositoryId: string) =>
     request<SigningSourceCredentialStatus>(
       `/api/actions/signing/source-credential?repositoryId=${encodeURIComponent(repositoryId)}`
@@ -866,26 +838,19 @@ export const api = {
       method: "POST",
       body: JSON.stringify(settings),
     }),
-  installSigningAppleCredentials: (
+  signingCredentials: (repositoryId: string, signal?: AbortSignal) =>
+    request<SigningCredentialsStatus>(signingPath("/credentials", repositoryId), { signal }),
+  installSigningCredential: (
     repositoryId: string,
-    kind: SigningAppleCredentialKind,
+    kind: SigningCredentialKind,
     credentials: unknown
   ) =>
-    request<SigningAppleTeamStatus>(signingPath("/apple-team/credentials", repositoryId), {
+    request<SigningCredentialsStatus>(signingPath("/credentials", repositoryId), {
       method: "POST",
       body: JSON.stringify({ kind, credentials }),
     }),
-  importSigningAppleCredentials: (
-    repositoryId: string,
-    kind: SigningAppleCredentialKind,
-    profile: string
-  ) =>
-    request<SigningAppleTeamStatus>(signingPath("/apple-team/credentials/import", repositoryId), {
-      method: "POST",
-      body: JSON.stringify({ kind, profile }),
-    }),
-  removeSigningAppleCredentials: (repositoryId: string, kind: SigningAppleCredentialKind) =>
-    request<SigningAppleTeamStatus>(signingPath("/apple-team/credentials", repositoryId), {
+  removeSigningCredential: (repositoryId: string, kind: SigningCredentialKind) =>
+    request<SigningCredentialsStatus>(signingPath("/credentials", repositoryId), {
       method: "DELETE",
       body: JSON.stringify({ kind }),
     }),

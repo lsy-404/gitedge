@@ -4,13 +4,12 @@ import { useI18n } from "vue-i18n";
 import { FluentButton } from "@platform-kit/fluent/vue";
 import { SigningAppleTeamSettingsSchema } from "../../../../packages/contracts/src/signing";
 import type {
-  SigningAppleCredentialKind,
   SigningAppleTeamStatus,
   SigningApplicationPlatform,
   SigningProfileMetadata,
 } from "../../../../packages/contracts/src/signing";
 import { api, errorMessage } from "../lib/api";
-import { readCredentialFile, readFileBase64 } from "../lib/runnerSigning";
+import { readFileBase64 } from "../lib/runnerSigning";
 import { useSigningAction } from "../lib/signingAction";
 import NoticeBar from "./NoticeBar.vue";
 import ReauthPrompt from "./ReauthPrompt.vue";
@@ -23,16 +22,6 @@ interface WorkflowForm {
 }
 
 const PLATFORMS: SigningApplicationPlatform[] = ["ios", "macos"];
-const KIND_KEYS: Record<SigningAppleCredentialKind, string> = {
-  "apple-development": "signingAppleKind_development",
-  "apple-developer-id": "signingAppleKind_developerId",
-  "apple-connect": "signingAppleKind_connect",
-};
-const KIND_SOURCE_PLATFORM: Record<SigningAppleCredentialKind, SigningApplicationPlatform> = {
-  "apple-development": "ios",
-  "apple-developer-id": "macos",
-  "apple-connect": "macos",
-};
 const PROFILE_SOURCE_KEYS: Record<SigningAppleTeamStatus["profiles"][number]["source"], string> = {
   connect: "signingAppleProfileSource_connect",
   upload: "signingAppleProfileSource_upload",
@@ -116,49 +105,6 @@ function save(): Promise<void> {
   formError.value = "";
   return run("settings", async () => {
     applyStatus(await api.saveSigningAppleTeam(props.repositoryId, parsed.data));
-  });
-}
-
-async function installCredentials(kind: SigningAppleCredentialKind, event: Event): Promise<void> {
-  const input = event.currentTarget;
-  if (!(input instanceof HTMLInputElement)) return;
-  const file = input.files?.[0];
-  input.value = "";
-  if (!file) return;
-  let credentials: Record<string, unknown>;
-  try {
-    credentials = await readCredentialFile(file);
-  } catch {
-    formError.value = t("runnerSigningCredentialsFileInvalid");
-    return;
-  }
-  formError.value = "";
-  await run(kind, async () => {
-    applyStatus(await api.installSigningAppleCredentials(props.repositoryId, kind, credentials));
-  });
-}
-
-function sourceProfiles(kind: SigningAppleCredentialKind): SigningProfileMetadata[] {
-  return props.profiles.filter((profile) => profile.platform === KIND_SOURCE_PLATFORM[kind]);
-}
-
-async function importCredentials(kind: SigningAppleCredentialKind, event: Event): Promise<void> {
-  const select = event.currentTarget;
-  if (!(select instanceof HTMLSelectElement)) return;
-  const profile = select.value;
-  select.value = "";
-  if (!profile) return;
-  formError.value = "";
-  await run(kind, async () => {
-    applyStatus(await api.importSigningAppleCredentials(props.repositoryId, kind, profile));
-  });
-}
-
-function removeCredentials(kind: SigningAppleCredentialKind): Promise<void> {
-  if (busy.value || !window.confirm(t("runnerSigningCredentialsRemoveConfirm")))
-    return Promise.resolve();
-  return run(kind, async () => {
-    applyStatus(await api.removeSigningAppleCredentials(props.repositoryId, kind));
   });
 }
 
@@ -267,60 +213,6 @@ onUnmounted(() => controller?.abort());
           >{{ t("save") }}</FluentButton
         >
       </form>
-
-      <ul class="team-list" :aria-label="t('signingAppleCredentials')">
-        <li v-for="item in status.credentials" :key="item.kind">
-          <div>
-            <strong>{{ t(KIND_KEYS[item.kind]) }}</strong>
-            <span class="row-meta">
-              {{
-                item.configured
-                  ? t("runnerSigningCredentialConfigured")
-                  : t("runnerSigningCredentialMissing")
-              }}<template v-if="item.updatedAt"> · {{ d(item.updatedAt, "long") }}</template>
-            </span>
-          </div>
-          <div class="team-actions">
-            <label class="btn btn-sm file-button" :aria-disabled="busy !== null">
-              {{ t("signingAppleUpload") }}
-              <input
-                class="visually-hidden"
-                type="file"
-                accept="application/json,.json"
-                :aria-label="`${t('signingAppleUpload')} ${t(KIND_KEYS[item.kind])}`"
-                :disabled="busy !== null"
-                @change="installCredentials(item.kind, $event)"
-              />
-            </label>
-            <select
-              v-if="sourceProfiles(item.kind).length"
-              class="team-import"
-              :aria-label="`${t('signingAppleImport')} ${t(KIND_KEYS[item.kind])}`"
-              :disabled="busy !== null"
-              @change="importCredentials(item.kind, $event)"
-            >
-              <option value="">{{ t("signingAppleImport") }}</option>
-              <option
-                v-for="profile in sourceProfiles(item.kind)"
-                :key="profile.name"
-                :value="profile.name"
-              >
-                {{ profile.name }}
-              </option>
-            </select>
-            <FluentButton
-              v-if="item.configured"
-              type="button"
-              tone="danger"
-              size="small"
-              :busy="busy === item.kind"
-              :disabled="busy !== null"
-              @click="removeCredentials(item.kind)"
-              >{{ t("signingAppleRemove") }}</FluentButton
-            >
-          </div>
-        </li>
-      </ul>
 
       <ul v-if="status.profiles.length" class="team-list" :aria-label="t('signingAppleProfiles')">
         <li v-for="profile in status.profiles" :key="profile.bundleId">
@@ -431,14 +323,6 @@ onUnmounted(() => controller?.abort());
 .team-list .row-meta {
   display: inline-flex;
   margin: 0 0 0 var(--space-3);
-}
-.team-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.team-import {
-  max-width: 14rem;
 }
 .team-profile-upload {
   display: flex;
