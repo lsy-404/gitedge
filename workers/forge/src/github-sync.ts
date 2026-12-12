@@ -13,6 +13,7 @@ import {
 } from "../../../packages/contracts/src/index";
 import { auditActor, recordAudit } from "../../../src/worker/common/audit";
 import { randomHex } from "../../../src/worker/common/encoding";
+import { githubLastSyncedRef } from "../../../src/worker/common/github-sync";
 import { dataResponse, errorResponse, requireRecentAuth } from "../../../src/worker/common/http";
 import { createLogger } from "../../../src/worker/common/logger";
 import { readJsonLimited, readTextLimited } from "../../../src/worker/common/readText";
@@ -32,7 +33,6 @@ import {
   githubConnection,
   accountGithubToken,
   githubCredentials,
-  githubLastSyncedRef,
   githubWebhookSecret,
   presentGithubJob,
   type GithubConnectionRow,

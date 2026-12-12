@@ -13,6 +13,7 @@ import {
   protectedBranch,
   tagChangeForbidden,
 } from "../../../src/worker/common/branch-protection";
+import { githubLastSyncedRef } from "../../../src/worker/common/github-sync";
 import { acquireRefWrites } from "../../../src/worker/common/ref-writes";
 import { readJsonLimited } from "../../../src/worker/common/readText";
 import { dataResponse, errorResponse } from "../../../src/worker/common/http";
@@ -385,12 +386,24 @@ export async function handleGithubGitSync(request: Request, env: GitEnv): Promis
       } satisfies GitHubSyncTransferResult);
     if (sourceOid !== input.after) return result("stale");
     if (before === input.after) return result("unchanged");
-    if (input.before !== null && before !== input.before)
-      return errorResponse(
-        409,
-        "sync_ref_conflict",
-        "The destination ref changed before synchronization."
-      );
+    if (input.before !== null && before !== input.before) {
+      // A superseded push can leave the destination at the common tip until Git verifies a fast-forward.
+      const atBaseline =
+        before !== ZERO_OID &&
+        input.before !== ZERO_OID &&
+        input.after !== ZERO_OID &&
+        input.ref === input.targetRef &&
+        input.ref.startsWith("refs/heads/") &&
+        !input.ref.startsWith("refs/heads/gitedge/pr/") &&
+        !input.pullRequestId &&
+        (await githubLastSyncedRef(env.DB, input.connectionId, input.ref))?.oid === before;
+      if (!atBaseline)
+        return errorResponse(
+          409,
+          "sync_ref_conflict",
+          "The destination ref changed before synchronization."
+        );
+    }
     if (input.targetRef.startsWith("refs/tags/") && before !== ZERO_OID && input.after !== ZERO_OID)
       return errorResponse(
         409,

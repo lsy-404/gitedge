@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { beforeAll, expect, it } from "vitest";
-import { githubLastSyncedRef } from "../../workers/forge/src/github-sync-store";
+import { githubLastSyncedRef } from "../../src/worker/common/github-sync";
 import {
   enqueueGithubRefReconciliation,
   purgeGithubSyncJobs,
