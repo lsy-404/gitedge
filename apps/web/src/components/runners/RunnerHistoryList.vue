@@ -4,7 +4,7 @@ import { useI18n } from "vue-i18n";
 import { FluentButton } from "@platform-kit/fluent/vue";
 import type { RunnerHistoryItem } from "../../../../../packages/contracts/src/runners";
 import { api } from "../../lib/api";
-import { jobKey, runnerElapsed } from "../../lib/runner-display";
+import { jobKey, runnerElapsed, runnerWaitMs } from "../../lib/runner-display";
 import StatusBadge from "../StatusBadge.vue";
 
 const props = defineProps<{
@@ -85,7 +85,23 @@ onUnmounted(() => {
             {{ item.startedAt ? d(new Date(item.startedAt), "long") : "—" }}</span
           >
           <span class="row-meta">
-            {{ t("runnerTimeToClaim", { time: runnerElapsed(item.claimDelayMs) }) }}
+            <template v-if="item.previousAttempts">
+              {{
+                t("runnerCumulativeWait", {
+                  time: runnerElapsed(runnerWaitMs(item.claimDelayMs, item.previousAttempts)),
+                })
+              }}
+              ·
+              {{
+                t("runnerPreviousAttempts", {
+                  count: item.previousAttempts.count,
+                  time: runnerElapsed(item.previousAttempts.durationMs),
+                })
+              }}
+            </template>
+            <template v-else>{{
+              t("runnerTimeToClaim", { time: runnerElapsed(item.claimDelayMs) })
+            }}</template>
             <template v-if="item.durationMs !== null">
               · {{ t("runnerRunDuration", { time: runnerElapsed(item.durationMs) }) }}</template
             >

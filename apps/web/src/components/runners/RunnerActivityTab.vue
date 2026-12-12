@@ -5,7 +5,7 @@ import type {
   RunnerOverview,
   RunnerOverviewRunner,
 } from "../../../../../packages/contracts/src/runners";
-import { jobKey, runnerElapsed } from "../../lib/runner-display";
+import { jobKey, runnerElapsed, runnerWaitMs } from "../../lib/runner-display";
 import StatusBadge from "../StatusBadge.vue";
 import RunnerHistoryList from "./RunnerHistoryList.vue";
 
@@ -13,8 +13,9 @@ const props = defineProps<{ overview: RunnerOverview }>();
 const { t, d } = useI18n();
 
 const queueAge = computed(() => {
-  const oldest = props.overview.queue[0]?.createdAt;
-  return oldest === undefined ? null : runnerElapsed(props.overview.generatedAt - oldest);
+  const { queue, generatedAt } = props.overview;
+  const waits = queue.map((job) => runnerWaitMs(generatedAt - job.createdAt, job.previousAttempts));
+  return waits.length ? runnerElapsed(Math.max(...waits)) : null;
 });
 
 function blockers(blockedBy: Record<string, string[]>) {
@@ -118,6 +119,14 @@ function reasonText(code: string, id: string, memoryMb: number): string {
             <div class="row-meta">
               {{ job.labels.join(", ") }} · {{ d(new Date(job.createdAt), "long") }}
             </div>
+            <div v-if="job.previousAttempts" class="row-meta">
+              {{
+                t("runnerPreviousAttempts", {
+                  count: job.previousAttempts.count,
+                  time: runnerElapsed(job.previousAttempts.durationMs),
+                })
+              }}
+            </div>
             <div class="runner-claim">
               <strong>{{ t("runnerClaim") }}:</strong>
               <span>{{
@@ -154,7 +163,11 @@ function reasonText(code: string, id: string, memoryMb: number): string {
             </div>
           </div>
           <StatusBadge>{{
-            t("runnerWaited", { time: runnerElapsed(overview.generatedAt - job.createdAt) })
+            t("runnerWaited", {
+              time: runnerElapsed(
+                runnerWaitMs(overview.generatedAt - job.createdAt, job.previousAttempts)
+              ),
+            })
           }}</StatusBadge>
         </li>
       </ul>

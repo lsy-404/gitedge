@@ -329,7 +329,12 @@ export interface HostedRunnerSettings {
   repositoryId: string;
   enabledAt: number;
 }
+export interface PreviousRunnerAttempts {
+  count: number;
+  durationMs: number;
+}
 export interface RunnerOverviewQueueItem {
+  previousAttempts?: PreviousRunnerAttempts;
   kind: RunnerJobKind;
   id: string;
   repository: string;
@@ -353,6 +358,7 @@ export interface RunnerOverview {
   truncated: boolean;
 }
 export interface RunnerHistoryItem {
+  previousAttempts?: PreviousRunnerAttempts;
   kind: RunnerJobKind;
   id: string;
   runnerId: string | null;

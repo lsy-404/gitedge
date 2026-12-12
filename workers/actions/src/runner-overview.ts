@@ -12,6 +12,7 @@ import {
   RunnerKitDigestSchema,
   RUNNER_CAPACITY_STALE_MS,
   type JobClaim,
+  type PreviousRunnerAttempts,
   type RegisteredRunner,
   type RunnerJobKind,
   type RunnerHistory,
@@ -87,6 +88,7 @@ interface SampleDbRow {
 }
 
 interface QueueDbRow {
+  previousAttempts?: PreviousRunnerAttempts;
   kind: "gitedge" | "github";
   id: string;
   repository: string;
@@ -258,6 +260,55 @@ function runnerUsageReasons(
   return [...new Set(reasons)];
 }
 
+async function previousRunnerAttempts(
+  db: D1Database,
+  jobs: readonly {
+    kind: RunnerJobKind;
+    id: string;
+    repository_id: string;
+    created_at: number;
+    started_at?: number;
+  }[]
+): Promise<Map<string, PreviousRunnerAttempts>> {
+  if (!jobs.length) return new Map();
+  const now = Date.now();
+  const page = jobs.map((job) => [
+    job.kind,
+    job.id,
+    job.repository_id,
+    job.created_at,
+    job.started_at ?? now,
+  ]);
+  // Requeue clears the current lease timestamps, so account for earlier attempts on this same job.
+  const rows = await db
+    .prepare(
+      `WITH page AS MATERIALIZED (
+      SELECT json_extract(value,'$[0]') AS kind,json_extract(value,'$[1]') AS id,
+        json_extract(value,'$[2]') AS repo,json_extract(value,'$[3]') AS created,
+        json_extract(value,'$[4]') AS until
+      FROM json_each(?)
+    ), attempts AS (
+      SELECT p.kind,p.id,json_extract(e.metadata_json,'$.startedAt') AS started,
+        json_extract(e.metadata_json,'$.completedAt') AS completed
+      FROM page p JOIN audit_events e ON e.repository_id=p.repo AND e.actor_ref=p.id
+        AND e.created_at BETWEEN p.created AND p.until
+      WHERE p.kind='github' AND e.action='actions.runner_demand_requeued'
+      UNION ALL
+      SELECT p.kind,p.id,n.started_at,n.completed_at
+      FROM page p JOIN actions_runner_network_retries n ON n.retry_key='gitedge:'||p.id
+        AND n.repository_id=p.repo AND n.completed_at BETWEEN p.created AND p.until
+      WHERE p.kind='gitedge'
+    )
+    SELECT kind,id,COUNT(*) AS count,SUM(completed-started) AS durationMs
+    FROM attempts WHERE completed>=started GROUP BY kind,id`
+    )
+    .bind(JSON.stringify(page))
+    .all<PreviousRunnerAttempts & { kind: RunnerJobKind; id: string }>();
+  return new Map(
+    rows.results.map(({ kind, id, count, durationMs }) => [`${kind}:${id}`, { count, durationMs }])
+  );
+}
+
 async function queueRows(
   env: RunnerOverviewEnv,
   user: TrustedUser
@@ -303,7 +354,10 @@ async function queueRows(
   const rows = [...gitedge.results, ...github.results].sort(
     (a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id)
   );
-  return { rows: rows.slice(0, MAX_QUEUE), truncated: rows.length > MAX_QUEUE };
+  const page = rows.slice(0, MAX_QUEUE);
+  const previous = await previousRunnerAttempts(env.DB, page);
+  for (const row of page) row.previousAttempts = previous.get(`${row.kind}:${row.id}`);
+  return { rows: page, truncated: rows.length > MAX_QUEUE };
 }
 
 async function accountRunnerSettings(
@@ -535,6 +589,7 @@ export async function handleRunnerOverview(
         labels,
         claim,
         createdAt: job.created_at,
+        previousAttempts: job.previousAttempts,
         blockedBy,
       };
     });
@@ -671,6 +726,7 @@ export async function handleRunnerOverview(
         labels,
         claim: parseJobClaim(labels, job.minutes),
         createdAt: job.created_at,
+        previousAttempts: job.previousAttempts,
         blockedBy: {},
       };
     }),
@@ -747,6 +803,7 @@ export async function handleRunnerHistory(
   const edgeFilter = makeFilter("gitedge", "a.id");
   const githubFilter = makeFilter("github", "j.id");
   interface HistoryRow {
+    repository_id: string;
     kind: RunnerHistoryItem["kind"];
     id: string;
     runner_id: string;
@@ -759,7 +816,7 @@ export async function handleRunnerHistory(
   }
   const [edge, github] = await Promise.all([
     env.DB.prepare(
-      `SELECT 'gitedge' AS kind,a.id,j.runner_id,n.slug||'/'||p.slug AS repository,j.labels_json,
+      `SELECT 'gitedge' AS kind,a.id,j.runner_id,p.id AS repository_id,n.slug||'/'||p.slug AS repository,j.labels_json,
       a.created_at,j.started_at,j.completed_at,j.conclusion FROM actions_runner_runs j JOIN actions_runs a ON a.id=j.run_id
       JOIN repositories p ON p.id=a.repository_id JOIN namespaces n ON n.id=p.namespace_id
       WHERE j.runner_id=? AND j.started_at IS NOT NULL AND ${edgeFilter.sql} AND ((p.system_kind='account_runner' AND n.created_by=?) OR (p.system_kind IS NULL AND (
@@ -770,7 +827,7 @@ export async function handleRunnerHistory(
       .bind(runnerId, ...edgeFilter.args, user.id, user.id, user.id, requested + 1)
       .all<HistoryRow>(),
     env.DB.prepare(
-      `SELECT 'github' AS kind,j.id,j.runner_id,n.slug||'/'||p.slug AS repository,j.labels_json,
+      `SELECT 'github' AS kind,j.id,j.runner_id,p.id AS repository_id,n.slug||'/'||p.slug AS repository,j.labels_json,
       j.created_at,j.started_at,j.completed_at,j.conclusion FROM actions_github_runner_jobs j JOIN forge_github_connections c ON c.id=j.connection_id
       JOIN repositories p ON p.id=c.repository_id JOIN namespaces n ON n.id=p.namespace_id
       WHERE j.runner_id=? AND j.started_at IS NOT NULL AND ${githubFilter.sql} AND ((p.system_kind='account_runner' AND n.created_by=?) OR (p.system_kind IS NULL AND (
@@ -781,8 +838,11 @@ export async function handleRunnerHistory(
       .bind(runnerId, ...githubFilter.args, user.id, user.id, user.id, requested + 1)
       .all<HistoryRow>(),
   ]);
-  const items = [...edge.results, ...github.results]
+  const rows = [...edge.results, ...github.results];
+  const previous = await previousRunnerAttempts(env.DB, rows);
+  const items = rows
     .map((row): RunnerHistoryItem => ({
+      previousAttempts: previous.get(`${row.kind}:${row.id}`),
       kind: row.kind,
       id: row.id,
       runnerId: row.runner_id,

@@ -1,4 +1,5 @@
 import type {
+  PreviousRunnerAttempts,
   RunnerJobKind,
   RunnerOverviewRunner,
   RunnerType,
@@ -32,6 +33,10 @@ export function jobKey(kind: RunnerJobKind): string {
 
 export function runnerKitVersion(digest: string): string {
   return digest.slice("sha256:".length).slice(0, 12);
+}
+
+export function runnerWaitMs(elapsedMs: number, previous?: PreviousRunnerAttempts): number {
+  return Math.max(0, elapsedMs - (previous?.durationMs ?? 0));
 }
 
 export function runnerElapsed(milliseconds: number): string {
