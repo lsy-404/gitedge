@@ -56,7 +56,24 @@ const reasonKeys: Record<string, string> = {
   offline: "runnerReason_offline",
 };
 
-function reasonText(code: string): string {
+const byId = computed(() => new Map(props.overview.runners.map((runner) => [runner.id, runner])));
+
+function reasonText(code: string, id: string, memoryMb: number): string {
+  if (code === "mem" || code === "vm-memory") {
+    const capacity = byId.value.get(id)?.capacity;
+    const block = code === "vm-memory" ? capacity?.vmMemoryBlock : undefined;
+    const available = block
+      ? Math.max(0, block.availableMiB - block.startingMiB)
+      : capacity?.memFreeMb;
+    const required = block?.requiredMiB ?? memoryMb;
+    if (available != null && available < required)
+      return t("runnerMemoryGap", {
+        reason: t(code === "vm-memory" ? "runnerReason_vm_memory" : "runnerReason_mem"),
+        available,
+        required,
+        missing: required - available,
+      });
+  }
   if (code.startsWith("label:")) return t("runnerReason_label", { label: code.slice(6) });
   if (code.startsWith("tool:")) return t("runnerReason_tool", { tool: code.slice(5) });
   const key = reasonKeys[code];
@@ -131,8 +148,8 @@ function reasonText(code: string): string {
             <div v-if="Object.keys(job.blockedBy).length" class="runner-reasons">
               <strong>{{ t("runnerBlockedBy") }}</strong
               ><span v-for="[id, reasons] in blockers(job.blockedBy)" :key="id"
-                >{{ overview.runners.find((runner) => runner.id === id)?.name ?? id }}:
-                {{ reasons.map(reasonText).join(", ") }}</span
+                >{{ byId.get(id)?.name ?? id }}:
+                {{ reasons.map((code) => reasonText(code, id, job.claim.memMb)).join(", ") }}</span
               >
             </div>
           </div>

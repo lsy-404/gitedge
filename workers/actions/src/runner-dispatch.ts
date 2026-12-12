@@ -75,6 +75,7 @@ const SocketStateSchema = z.object({
   windowStart: z.number(),
   frames: z.number(),
   queueOffset: z.number().int().nonnegative().optional(),
+  wakeMemoryMb: z.number().positive().optional(),
 });
 type SocketState = z.infer<typeof SocketStateSchema>;
 
@@ -375,7 +376,15 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
     else await storeRunnerReport(this.env, runner, frame.capacity, frame.budget ?? null, now);
     const busy =
       Boolean(frame.capacity.vmMemoryBlock) || frame.capacity.busy >= frame.capacity.slots;
-    this.updateState(ws, { ready: true, busy, reportedAt: now });
+    const wakeMemoryMb = this.socketState(ws)?.wakeMemoryMb;
+    const memoryReady =
+      !busy && wakeMemoryMb !== undefined && frame.capacity.memFreeMb >= wakeMemoryMb;
+    this.updateState(ws, {
+      ready: true,
+      busy,
+      reportedAt: now,
+      ...(busy || memoryReady ? { wakeMemoryMb: undefined } : {}),
+    });
     const kit = await (this.runnerKit ??= currentRunnerKit(this.env).catch(() => {
       this.runnerKit = undefined;
       this.logger.warn("runner-dispatch:kit-read-failed");
@@ -396,7 +405,12 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
       frame.capacity.kit.failed?.digest !== kit.digest
     )
       this.send(ws, { type: "kit", kit });
-    if (!state.ready || (state.busy && !busy) || state.reportedAt < now - RUNNER_CAPACITY_STALE_MS)
+    if (
+      !state.ready ||
+      (state.busy && !busy) ||
+      memoryReady ||
+      state.reportedAt < now - RUNNER_CAPACITY_STALE_MS
+    )
       await this.dispatch();
   }
 
@@ -747,6 +761,7 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
         );
       })
     );
+    const memoryWait = new Map<IdleRunner, number>();
     for (const { job: candidate, runners } of ordered) {
       const key = `${candidate.kind}:${candidate.id}`;
       if (offeredJobs.has(key)) continue;
@@ -767,7 +782,14 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
           runner.usage.minutes,
           candidate
         );
-        if (evaluated.reasons.length) continue;
+        if (evaluated.reasons.length) {
+          if (evaluated.reasons.length === 1 && evaluated.reasons[0] === "mem")
+            memoryWait.set(
+              runner,
+              Math.min(memoryWait.get(runner) ?? Infinity, evaluated.claim.memMb)
+            );
+          continue;
+        }
         const score = scoreRunner(
           runner.capacity,
           runner.budget,
@@ -788,6 +810,14 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
       this.offer(best.runner.row.id, candidate, best.labels);
       available.delete(best.runner);
       if (!available.size) break;
+    }
+    for (const runner of idle) {
+      const wakeMemoryMb = available.has(runner) ? memoryWait.get(runner) : undefined;
+      if (
+        runner.socket.readyState === WebSocket.OPEN &&
+        this.socketState(runner.socket)?.wakeMemoryMb !== wakeMemoryMb
+      )
+        this.updateState(runner.socket, { wakeMemoryMb });
     }
   }
 

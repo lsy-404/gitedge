@@ -172,6 +172,7 @@ export const runnerMessages = {
     runnerReason_held: "runner 正处于隔离期",
     runnerReason_capacity_unknown: "容量未上报或已过期",
     runnerReason_mem: "可用内存不足",
+    runnerMemoryGap: "{reason}，可用 {available} MiB，需 {required} MiB，还差 {missing} MiB",
     runnerReason_cpu: "CPU 核数不足",
     runnerReason_disk: "可用磁盘不足",
     runnerReason_gpu: "未确认有满足厂商及显存要求的 GPU",
@@ -503,6 +504,8 @@ export const runnerMessages = {
     runnerReason_held: "Runner is held",
     runnerReason_capacity_unknown: "Capacity missing or stale",
     runnerReason_mem: "Not enough free memory",
+    runnerMemoryGap:
+      "{reason} · {available} MiB available, {required} MiB required, {missing} MiB short",
     runnerReason_cpu: "Not enough CPU cores",
     runnerReason_disk: "Not enough free disk",
     runnerReason_gpu: "No verified GPU meets the vendor and VRAM requirements",
