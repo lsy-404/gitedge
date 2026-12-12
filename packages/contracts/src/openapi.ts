@@ -207,7 +207,8 @@ export const API_OPERATIONS: readonly ApiOperation[] = [
     path: `${forgeRepository}/github-sync/check`,
     service: "forge",
     tag: "GitHub sync",
-    summary: "Compare the default branch with GitHub without changing refs or queuing transfers.",
+    summary:
+      "Preview branch and tag differences with GitHub without changing refs or queuing transfers.",
     scope: "admin",
     anonymous: false,
     browserSessionOnly: true,

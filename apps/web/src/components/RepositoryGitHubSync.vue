@@ -39,11 +39,45 @@ const connection = computed(() => state.value?.connection ?? null);
 const expandJobs = ref(false);
 const latestJobs = computed(() => state.value?.jobs.slice(0, expandJobs.value ? 50 : 10) ?? []);
 const checkStatusKeys: Record<GitHubSyncCheck["status"], string> = {
+  missing: "githubSyncCheckStatus_missing",
   unchanged: "githubSyncCheckStatus_unchanged",
   inbound: "githubSyncCheckStatus_inbound",
   outbound: "githubSyncCheckStatus_outbound",
   conflict: "githubSyncCheckStatus_conflict",
 };
+type RefDifference = GitHubSyncCheck["differences"][number];
+
+function mayDelete(item: RefDifference): boolean {
+  return (
+    (item.status === "inbound" && item.githubOid === null) ||
+    (item.status === "outbound" && item.localOid === null)
+  );
+}
+
+function comparisonAction(item: RefDifference) {
+  if (mayDelete(item)) return "githubSyncCheckDelete";
+  return item.localOid && item.githubOid ? "githubSyncCheckUpdate" : "githubSyncCheckCreate";
+}
+
+const previewGroups = computed(() => {
+  const differences = checkResult.value?.differences ?? [];
+  const groups = [
+    { status: "conflict", label: "githubSyncCheckStatus_conflict" },
+    { status: "inbound", label: "githubSyncDirectionInbound" },
+    { status: "outbound", label: "githubSyncDirectionOutbound" },
+  ] as const;
+  return groups
+    .map((group) => ({
+      ...group,
+      rows: differences
+        .filter((row) => row.status === group.status)
+        .sort((a, b) => Number(mayDelete(b)) - Number(mayDelete(a))),
+    }))
+    .filter((group) => group.rows.length);
+});
+const possibleDeletes = computed(
+  () => checkResult.value?.differences.filter(mayDelete).length ?? 0
+);
 const jobStatusKeys: Record<GitHubSyncJob["status"], string> = {
   pending: "githubSyncStatus_pending",
   running: "githubSyncStatus_running",
@@ -149,7 +183,7 @@ function retry(job: GitHubSyncJob): void {
   void updateState(() => api.retryGitHubSyncJob(props.repositoryId, job.id));
 }
 
-async function checkDefaultBranch(): Promise<void> {
+async function checkRefs(): Promise<void> {
   if (!props.canManage || !connection.value || checking.value) return;
   const currentVersion = version;
   const currentCheck = ++checkVersion;
@@ -164,6 +198,7 @@ async function checkDefaultBranch(): Promise<void> {
     const keys: Record<string, string> = {
       github_token_missing: "githubSyncTokenMissing",
       github_http_401: "githubSyncCheckUnauthorized",
+      sync_ref_limit: "githubSyncCheckLimit",
       github_ref_unavailable: "githubSyncCheckRefUnavailable",
       github_repository_policy_changed: "githubSyncCheckPolicyChanged",
       github_check_failed: "githubSyncCheckFailed",
@@ -317,7 +352,7 @@ onBeforeUnmount(() => {
           type="button"
           :disabled="checking || busy"
           :busy="checking"
-          @click="checkDefaultBranch"
+          @click="checkRefs"
         >
           {{ t("githubSyncCheckButton") }}
         </FluentButton>
@@ -335,10 +370,62 @@ onBeforeUnmount(() => {
           >
           <span
             >GitHub
-            <code :title="checkResult.githubOid">{{
-              checkResult.githubOid.slice(0, 7)
+            <code :title="checkResult.githubOid ?? undefined">{{
+              checkResult.githubOid?.slice(0, 7) ?? t("githubSyncCheckAbsent")
             }}</code></span
           >
+          <div class="github-sync-counts">
+            <span>{{ t("githubSyncCheckMatched", { count: checkResult.matched }) }}</span>
+            <span>{{
+              t("githubSyncCheckChanged", { count: checkResult.differences.length })
+            }}</span>
+          </div>
+          <NoticeBar v-if="possibleDeletes" intent="warning">
+            {{ t("githubSyncCheckDeletes", { count: possibleDeletes }) }}
+          </NoticeBar>
+          <p v-if="previewGroups.length" class="field-hint">{{ t("githubSyncCheckScope") }}</p>
+          <details
+            v-for="group in previewGroups"
+            :key="group.status"
+            class="github-sync-preview"
+            :open="group.status === 'conflict' && group.rows.length <= 5"
+          >
+            <summary>{{ t(group.label) }} · {{ group.rows.length }}</summary>
+            <ul class="settings-list">
+              <li v-for="item in group.rows" :key="item.ref" class="box-row github-sync-summary">
+                <div class="row-title">
+                  <StatusBadge
+                    v-if="group.status !== 'conflict'"
+                    :tone="mayDelete(item) ? 'danger' : 'neutral'"
+                    >{{ t(comparisonAction(item)) }}</StatusBadge
+                  >
+                  <code>{{ item.ref }}</code>
+                </div>
+                <small class="github-sync-counts">
+                  <span
+                    >GitEdge
+                    <code :title="item.localOid ?? undefined">{{
+                      item.localOid?.slice(0, 7) ?? t("githubSyncCheckAbsent")
+                    }}</code></span
+                  >
+                  <span
+                    >GitHub
+                    <code :title="item.githubOid ?? undefined">{{
+                      item.githubOid?.slice(0, 7) ?? t("githubSyncCheckAbsent")
+                    }}</code></span
+                  >
+                  <span
+                    >{{ t("githubSyncCheckBaseline") }}
+                    <code :title="item.lastSyncedOid ?? undefined">{{
+                      item.lastSyncedOid === "0".repeat(40)
+                        ? t("githubSyncCheckPreviouslyDeleted")
+                        : (item.lastSyncedOid?.slice(0, 7) ?? t("githubSyncCheckNoBaseline"))
+                    }}</code></span
+                  >
+                </small>
+              </li>
+            </ul>
+          </details>
           <small>{{ t("githubSyncCheckedAt") }} {{ d(checkResult.checkedAt, "long") }}</small>
         </template>
       </section>
@@ -444,6 +531,22 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-4);
+}
+
+.github-sync-preview summary {
+  cursor: pointer;
+  padding-block: var(--space-2);
+  font-weight: 600;
+}
+
+.github-sync-preview .settings-list {
+  max-block-size: 22rem;
+  overflow: auto;
+}
+
+.github-sync-preview code {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .github-sync-config {

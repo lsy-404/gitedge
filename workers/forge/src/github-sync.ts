@@ -13,7 +13,7 @@ import {
 } from "../../../packages/contracts/src/index";
 import { auditActor, recordAudit } from "../../../src/worker/common/audit";
 import { randomHex } from "../../../src/worker/common/encoding";
-import { githubLastSyncedRef } from "../../../src/worker/common/github-sync";
+import { githubLastSyncedRef, githubLastSyncedRefs } from "../../../src/worker/common/github-sync";
 import { dataResponse, errorResponse, requireRecentAuth } from "../../../src/worker/common/http";
 import { createLogger } from "../../../src/worker/common/logger";
 import { readJsonLimited, readTextLimited } from "../../../src/worker/common/readText";
@@ -303,7 +303,7 @@ function acceptsGithubRepository(
   );
 }
 
-async function checkGithubBranch(
+async function checkGithubRefs(
   env: ForgeEnv,
   request: Request,
   repository: RepositoryRow,
@@ -330,13 +330,19 @@ async function checkGithubBranch(
         "github_repository_policy_changed",
         "Check the connected repository and its visibility."
       );
-    const encoded = branch.split("/").map(encodeURIComponent).join("/");
-    const github = z
-      .object({
-        ref: z.literal(ref),
-        object: z.object({ type: z.literal("commit"), sha: GitOidSchema }),
+    const remoteRefs = await Promise.all(
+      ["heads", "tags"].map(async (kind) => {
+        const refs = z
+          .array(
+            z.object({
+              ref: z.string().startsWith(`refs/${kind}/`),
+              object: z.object({ sha: GitOidSchema }),
+            })
+          )
+          .parse(await githubRequest(credentials.token, `${path}/git/matching-refs/${kind}/`));
+        return refs.map(({ ref, object }) => ({ ref, oid: object.sha }));
       })
-      .parse(await githubRequest(credentials.token, `${path}/git/ref/heads/${encoded}`));
+    );
     const url = new URL(`/repositories/${encodeURIComponent(repository.id)}/refs`, request.url);
     const response = await env.GIT.fetch(new Request(url, { headers: trustedHeaders(user) }));
     if (!response.ok) {
@@ -346,17 +352,34 @@ async function checkGithubBranch(
     const refs = z
       .object({ data: z.array(GitRefSchema) })
       .parse(await readJsonLimited(response, 2_097_152));
-    const localOid = refs.data.find((entry) => entry.name === ref)?.oid ?? null;
-    const lastSyncedOid = (await githubLastSyncedRef(env.DB, connection.id, ref))?.oid ?? null;
-    const githubOid = github.object.sha;
-    const plan = planGithubRefSync(localOid, githubOid, lastSyncedOid);
+    const local = refs.data
+      .filter(({ name }) => /^refs\/(heads|tags)\//.test(name) && !name.endsWith("^{}"))
+      .map(({ name, oid }) => ({ ref: name, oid }));
+    const github = remoteRefs.flat();
+    if (local.length > 1000 || github.length > 1000)
+      return errorResponse(
+        413,
+        "sync_ref_limit",
+        "Compare up to 1,000 branches and tags per repository."
+      );
+    const plans = await githubRefPlans(env.DB, connection.id, local, github);
+    const primary = plans.find((item) => item.ref === ref);
+    const differences = plans.flatMap(({ plan, ...item }) => {
+      if (plan.status === "unchanged") return [];
+      return [{ ...item, status: plan.status === "sync" ? plan.direction : plan.status }];
+    });
     return dataResponse(
       GitHubSyncCheckSchema.parse({
         branch,
-        localOid,
-        githubOid,
-        lastSyncedOid,
-        status: plan.status === "sync" ? plan.direction : plan.status,
+        localOid: primary?.localOid ?? null,
+        githubOid: primary?.githubOid ?? null,
+        lastSyncedOid: primary?.lastSyncedOid ?? null,
+        status:
+          primary?.plan.status === "sync"
+            ? primary.plan.direction
+            : (primary?.plan.status ?? "missing"),
+        matched: plans.length - differences.length,
+        differences,
         checkedAt: Date.now(),
       })
     );
@@ -368,15 +391,17 @@ async function checkGithubBranch(
     );
     if (cause instanceof Error && cause.message === "github_token_missing")
       return errorResponse(409, "github_token_missing", "Save the account GitHub token first.");
+    if (cause instanceof Error && cause.message === "github_response_limit")
+      return errorResponse(413, "sync_ref_limit", "The GitHub ref list is too large to compare.");
     if (status === 401)
       return errorResponse(422, "github_http_401", "GitHub rejected the account token.");
     if (status === 403 || status === 404 || status === 409)
       return errorResponse(
         422,
         "github_ref_unavailable",
-        "GitHub could not return this branch. Check access and the branch name."
+        "GitHub could not list references. Check repository access."
       );
-    return errorResponse(503, "github_check_failed", "Could not compare branch tips.");
+    return errorResponse(503, "github_check_failed", "Could not compare branches and tags.");
   }
 }
 
@@ -408,7 +433,7 @@ export async function handleGithubSyncSettings(
   if (request.method === "GET" && parts.length === 3)
     return dataResponse(await githubSyncState(env, repository.id));
   if (request.method === "GET" && parts.length === 4 && parts[3] === "check")
-    return checkGithubBranch(env, request, repository, user);
+    return checkGithubRefs(env, request, repository, user);
   const recent = requireRecentAuth(user);
   if (recent) return recent;
   if (repository.archived === 1)
@@ -637,31 +662,44 @@ export async function receiveGithubWebhook(
   return dataResponse({ accepted: true }, 202);
 }
 
+async function githubRefPlans(
+  db: D1Database,
+  connectionId: string,
+  localRefs: GithubRef[],
+  remoteRefs: GithubRef[]
+) {
+  const local = new Map(localRefs.map((ref) => [ref.ref, ref.oid]));
+  const remote = new Map(remoteRefs.map((ref) => [ref.ref, ref.oid]));
+  const names = [...new Set([...local.keys(), ...remote.keys()])]
+    .filter((ref) => !ref.startsWith("refs/heads/gitedge/pr/"))
+    .sort();
+  const baselines = await githubLastSyncedRefs(db, connectionId, names);
+  return names.map((ref) => {
+    const localOid = local.get(ref) ?? null;
+    const githubOid = remote.get(ref) ?? null;
+    const lastSyncedOid = baselines.get(ref) ?? null;
+    const plan = planGithubRefSync(localOid, githubOid, lastSyncedOid);
+    return { ref, localOid, githubOid, lastSyncedOid, plan };
+  });
+}
+
 export async function enqueueGithubRefReconciliation(
   db: D1Database,
   connectionId: string,
   localRefs: GithubRef[],
   remoteRefs: GithubRef[]
 ): Promise<void> {
-  const local = new Map(localRefs.map((ref) => [ref.ref, ref.oid]));
-  const remote = new Map(remoteRefs.map((ref) => [ref.ref, ref.oid]));
-  const names = [...new Set([...local.keys(), ...remote.keys()])].sort();
-  for (const ref of names) {
-    if (ref.startsWith("refs/heads/gitedge/pr/")) continue;
-    const edge = local.get(ref);
-    const github = remote.get(ref);
-    const previous = await githubLastSyncedRef(db, connectionId, ref);
-    if (edge === github) {
-      if (edge && previous?.oid !== edge)
+  const plans = await githubRefPlans(db, connectionId, localRefs, remoteRefs);
+  for (const { ref, localOid, lastSyncedOid, plan } of plans) {
+    if (plan.status === "unchanged") {
+      if (localOid && lastSyncedOid !== localOid)
         await enqueueGithubJob(db, connectionId, "outbound", "push", {
           ref,
-          before: edge,
-          after: edge,
+          before: localOid,
+          after: localOid,
         });
       continue;
     }
-    const plan = planGithubRefSync(edge ?? null, github ?? null, previous?.oid ?? null);
-    if (plan.status === "unchanged") continue;
     if (plan.status === "conflict") {
       await enqueueGithubJob(db, connectionId, "inbound", "ref_conflict", { ref });
       continue;

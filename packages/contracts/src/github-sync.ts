@@ -73,12 +73,23 @@ export const GitHubSyncStateSchema = z.object({
 });
 export type GitHubSyncState = z.infer<typeof GitHubSyncStateSchema>;
 
-export const GitHubSyncCheckSchema = z.object({
-  branch: GitBranchSchema,
+const GitHubRefComparisonSchema = z.object({
   localOid: GitOidSchema.nullable(),
-  githubOid: GitOidSchema,
+  githubOid: GitOidSchema.nullable(),
   lastSyncedOid: GitOidSchema.nullable(),
-  status: z.enum(["unchanged", "inbound", "outbound", "conflict"]),
+});
+export const GitHubSyncCheckSchema = GitHubRefComparisonSchema.extend({
+  branch: GitBranchSchema,
+  status: z.enum(["unchanged", "inbound", "outbound", "conflict", "missing"]),
+  matched: z.number().int().nonnegative(),
+  differences: z
+    .array(
+      GitHubRefComparisonSchema.extend({
+        ref: z.string(),
+        status: z.enum(["inbound", "outbound", "conflict"]),
+      })
+    )
+    .max(2000),
   checkedAt: z.number(),
 });
 export type GitHubSyncCheck = z.infer<typeof GitHubSyncCheckSchema>;
