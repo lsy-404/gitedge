@@ -122,8 +122,10 @@ export type ActionWorkflowFile = ActionWorkflow & {
   readonly unsupportedReason?: string;
 };
 
-export type ActionRunStatus = "queued" | "running" | "completed";
-export type ActionRunConclusion = "success" | "failure" | "cancelled" | null;
+const ActionRunStatusSchema = z.enum(["queued", "running", "completed"]);
+const ActionRunConclusionSchema = z.enum(["success", "failure", "cancelled"]).nullable();
+export type ActionRunStatus = z.infer<typeof ActionRunStatusSchema>;
+export type ActionRunConclusion = z.infer<typeof ActionRunConclusionSchema>;
 
 export interface ActionRunStep {
   readonly name: string;
@@ -163,7 +165,8 @@ export interface ActionRun {
   readonly jobs: readonly ActionRunJob[];
 }
 
-export type ActionCacheOutcome = "disabled" | "miss" | "hit" | "saved" | "failed";
+const ActionCacheOutcomeSchema = z.enum(["disabled", "miss", "hit", "saved", "failed"]);
+export type ActionCacheOutcome = z.infer<typeof ActionCacheOutcomeSchema>;
 
 export interface ActionRunArtifact {
   readonly name: string;
@@ -186,17 +189,20 @@ export interface CreateActionRunInput {
   readonly expectedOid: string;
 }
 
-export interface ActionRunSummary {
-  readonly executor?: "container" | "runner";
-  readonly id: string;
-  readonly commitOid: string;
-  readonly workflowPath: string;
-  readonly workflowName: string;
-  readonly ref: string;
-  readonly createdBy: string;
-  readonly createdAt: number;
-  readonly status: ActionRunStatus;
-  readonly conclusion: ActionRunConclusion;
-  readonly cacheOutcome: ActionCacheOutcome;
-  readonly artifactCount: number;
-}
+export const ActionRunSummarySchema = z
+  .object({
+    executor: z.enum(["container", "runner"]).optional(),
+    id: z.string(),
+    commitOid: z.string(),
+    workflowPath: z.string(),
+    workflowName: z.string(),
+    ref: z.string(),
+    createdBy: z.string(),
+    createdAt: z.number(),
+    status: ActionRunStatusSchema,
+    conclusion: ActionRunConclusionSchema,
+    cacheOutcome: ActionCacheOutcomeSchema,
+    artifactCount: z.number().int().nonnegative(),
+  })
+  .readonly();
+export type ActionRunSummary = z.infer<typeof ActionRunSummarySchema>;

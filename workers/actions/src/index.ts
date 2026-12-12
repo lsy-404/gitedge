@@ -57,7 +57,7 @@ import {
   type ActionRunInput,
 } from "./run";
 import { base64ToBytes, bytesToBase64 } from "../../../src/worker/common/encoding";
-import { dataResponse, errorResponse } from "../../../src/worker/common/http";
+import { dataResponse, errorResponse, jsonResponse } from "../../../src/worker/common/http";
 import { handleGitTransfer } from "./git-transfer";
 import {
   createSigningExecutionHooks,
@@ -1648,20 +1648,33 @@ async function startRun(
 }
 
 async function listRuns(env: ActionsEnv, repositoryId: string): Promise<Response> {
+  type SummaryRow = Omit<
+    ActionRunSummary,
+    "cacheOutcome" | "artifactCount" | "status" | "executor"
+  > & {
+    executor: "runner" | "container";
+    status: ActionRunSummary["status"] | null;
+  };
   const rows = await env.DB.prepare(
-    "SELECT id, executor FROM actions_runs WHERE repository_id = ? ORDER BY created_at DESC LIMIT ?"
+    `SELECT a.id, a.executor, a.commit_oid AS commitOid, a.path AS workflowPath,
+       a.workflow AS workflowName, a.source_ref AS ref, a.created_by AS createdBy,
+       a.created_at AS createdAt, j.status, j.conclusion
+     FROM actions_runs a LEFT JOIN actions_runner_runs j ON j.run_id=a.id
+     WHERE a.repository_id=? ORDER BY a.created_at DESC, a.id DESC LIMIT ?`
   )
-    .bind(repositoryId, MAX_RUN_LIST)
-    .all<{ id: string; executor: "container" | "runner" }>();
+    .bind(repositoryId, MAX_RUN_LIST + 1)
+    .all<SummaryRow>();
   const runs: ActionRunSummary[] = [];
-  for (const row of rows.results) {
-    const run =
-      row.executor === "runner"
-        ? await getRunnerRun(env, row.id)
-        : await actionStub(env, row.id).getRun();
-    if (run) runs.push(toSummary(run));
+  for (const row of rows.results.slice(0, MAX_RUN_LIST)) {
+    if (row.executor === "runner") {
+      if (row.status)
+        runs.push({ ...row, status: row.status, cacheOutcome: "disabled", artifactCount: 0 });
+    } else {
+      const run = await actionStub(env, row.id).getRun();
+      if (run) runs.push(toSummary(run));
+    }
   }
-  return dataResponse(runs);
+  return jsonResponse({ data: runs, truncated: rows.results.length > runs.length });
 }
 
 async function getRun(env: ActionsEnv, id: string): Promise<ActionRunDetails | null> {

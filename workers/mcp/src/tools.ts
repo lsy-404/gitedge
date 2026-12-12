@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
+  ActionRunSummarySchema,
   AGENT_FEED_MAX_PAGE,
   AGENT_FEED_MAX_WAIT_SECONDS,
   AgentFeedPageSchema,
@@ -195,6 +196,8 @@ function repositorySummary(repo: Repository) {
     issuesEnabled: repo.issuesEnabled,
     pullsEnabled: repo.pullsEnabled,
     tasksEnabled: repo.tasksEnabled,
+    actionsEnabled: repo.actionsEnabled,
+    agentsEnabled: repo.agentsEnabled,
   };
 }
 
@@ -230,7 +233,7 @@ export function createGitEdgeMcpServer(api: GitEdgeApi, logger: Logger): McpServ
     { name: "gitedge", version: "1.0.0" },
     {
       instructions:
-        'GitEdge repositories, files, issues, pull requests, tasks and notifications. Name repositories as "owner/name". Every call uses your access token, so its scopes and repository limits apply. List tools page with limit and offset and report upstreamTruncated when the service returned only part of a collection.',
+        'GitEdge repositories, Actions runs, files, issues, pull requests, tasks and notifications. Name repositories as "owner/name". Every call uses your access token, so its scopes and repository limits apply. List tools page with limit and offset and report upstreamTruncated when the service returned only part of a collection.',
     }
   );
 
@@ -358,11 +361,30 @@ export function createGitEdgeMcpServer(api: GitEdgeApi, logger: Logger): McpServ
   server.registerTool(
     "get_repository",
     {
-      description: "Read repository details, enabled features and your write access.",
-      inputSchema: { repository },
+      description:
+        "Read repository details, enabled features and your write access. Optionally include recent Actions runs.",
+      inputSchema: {
+        repository,
+        includeActionRuns: z
+          .boolean()
+          .optional()
+          .describe(
+            "Include up to 20 recent run summaries without logs. actionRuns is null when Actions are disabled."
+          ),
+      },
       annotations: READ_ONLY,
     },
-    async (input) => guarded("get_repository", async () => resolve(input.repository))
+    async (input) =>
+      guarded("get_repository", async () => {
+        const repo = await resolve(input.repository);
+        if (!input.includeActionRuns) return repo;
+        if (!repo.actionsEnabled) return { ...repo, actionRuns: null };
+        const runs = await readList(
+          apiPath("actions", "repositories", repo.id, "runs"),
+          ActionRunSummarySchema
+        );
+        return { ...repo, actionRuns: page(runs.data, 0, runs.data.length, runs.truncated) };
+      })
   );
 
   server.registerTool(
@@ -554,7 +576,6 @@ export function createGitEdgeMcpServer(api: GitEdgeApi, logger: Logger): McpServ
       inputSchema: {
         repository,
         state: z.enum(["open", "closed", "all"]).optional(),
-        category: z.enum(["general", "ideas", "q-and-a", "announcements"]).optional(),
         q: z.string().max(100).optional(),
         label: z.string().max(100).optional(),
         author: z.string().max(100).optional(),
@@ -572,7 +593,6 @@ export function createGitEdgeMcpServer(api: GitEdgeApi, logger: Logger): McpServ
           IssueSchema,
           {
             state: input.state ?? "open",
-            category: input.category,
             q: input.q,
             label: input.label,
             author: input.author,
@@ -720,6 +740,7 @@ export function createGitEdgeMcpServer(api: GitEdgeApi, logger: Logger): McpServ
       inputSchema: {
         repository,
         state: z.enum(["open", "closed", "all"]).optional(),
+        category: z.enum(["general", "ideas", "q-and-a", "announcements"]).optional(),
         q: z.string().max(100).optional(),
         author: z.string().max(100).optional(),
         limit,
@@ -735,6 +756,7 @@ export function createGitEdgeMcpServer(api: GitEdgeApi, logger: Logger): McpServ
           DiscussionSchema,
           {
             state: input.state ?? "open",
+            category: input.category,
             q: input.q,
             author: input.author,
             limit: input.limit ?? DEFAULT_PAGE,
