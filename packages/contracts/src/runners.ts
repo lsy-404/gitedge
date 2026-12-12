@@ -33,6 +33,14 @@ export const RunnerCapacitySchema = z
     os: z.enum(["linux", "macos", "windows"]),
     arch: z.enum(["x64", "arm64"]),
     isolation: z.enum(["host", "vm"]).optional(),
+    vmMemoryBlock: z
+      .object({
+        availableMiB: z.number().int().nonnegative(),
+        requiredMiB: z.number().int().positive(),
+        startingMiB: z.number().int().nonnegative(),
+      })
+      .strict()
+      .optional(),
     cache: z
       .discriminatedUnion("supported", [
         z.object({ supported: z.literal(false) }).strict(),
@@ -391,6 +399,10 @@ export const GitHubRunnerOperationSchema = z
   .object({
     operation: z.enum(["start", "status", "cleanup"]),
     id: z.uuid(),
+    leaseHash: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .nullable(),
   })
   .strict();
 

@@ -117,19 +117,51 @@ const usageExpression = (alias: string, now: number, cutoff: number) => `
     FROM actions_runner_network_retries n WHERE n.kind='gitedge' AND n.source_runner_id=${alias}.id
       AND n.completed_at>${cutoff}),0) / 60000.0`;
 
+export interface RunnerUsage {
+  id: string;
+  exclusive: number;
+  shared: number;
+  minutes: number;
+}
+
+export async function readRunnerUsage(
+  db: D1Database,
+  ids: string[],
+  now: number
+): Promise<Map<string, RunnerUsage>> {
+  if (!ids.length) return new Map();
+  const rows = await db
+    .prepare(
+      `
+    SELECT r.id,
+      (SELECT COUNT(*) FROM actions_runner_runs j WHERE j.runner_id=r.id AND j.status='running') AS exclusive,
+      (SELECT COUNT(*) FROM actions_github_runner_jobs j WHERE j.runner_id=r.id AND j.status='running') AS shared,
+      ${usageExpression("r", now, now - RUNNER_SAMPLE_RETENTION_MS)} AS minutes
+    FROM actions_runners r WHERE r.id IN (SELECT value FROM json_each(?))`
+    )
+    .bind(JSON.stringify(ids))
+    .all<RunnerUsage>();
+  return new Map(rows.results.map((row) => [row.id, row]));
+}
+
+export function runnerHasSlot(
+  capacity: RunnerCapacity,
+  usage: RunnerUsage,
+  kind: RunnerJobKind
+): boolean {
+  const running = usage.exclusive + usage.shared;
+  if (capacity.vmMemoryBlock || capacity.busy >= capacity.slots || running >= capacity.slots)
+    return false;
+  if (capacity.isolation === "vm") return true;
+  return usage.exclusive === 0 && (kind === "github" || running === 0);
+}
+
 export async function runnerUsageMinutes24h(
   env: RunnerEnv,
   runnerId: string,
   now: number
 ): Promise<number> {
-  const cutoff = now - RUNNER_SAMPLE_RETENTION_MS;
-  const row = await env.DB.prepare(
-    `SELECT ${usageExpression("r", now, cutoff)} AS used_minutes_24h
-     FROM actions_runners r WHERE r.id=?`
-  )
-    .bind(runnerId)
-    .first<{ used_minutes_24h: number }>();
-  return row?.used_minutes_24h ?? 0;
+  return (await readRunnerUsage(env.DB, [runnerId], now)).get(runnerId)?.minutes ?? 0;
 }
 
 type CandidateTarget = { kind: RunnerJobKind; id: string } | null;
@@ -138,7 +170,8 @@ type CandidateTarget = { kind: RunnerJobKind; id: string } | null;
 async function queryRunnerCandidates(
   env: RunnerEnv,
   runner: RunnerRow,
-  target: CandidateTarget
+  target: CandidateTarget,
+  offset = 0
 ): Promise<RunnerCandidate[]> {
   const available = parseLabels(runner.labels_json) ?? [];
   const runnerLabels = JSON.stringify(available);
@@ -185,7 +218,7 @@ async function queryRunnerCandidates(
         AND NOT EXISTS (SELECT 1 FROM json_each(j.labels_json) required
           WHERE ${ordinaryLabel}
             AND lower(required.value) NOT IN (SELECT lower(value) FROM json_each(?)))
-    ) ORDER BY created_at,id LIMIT ?`
+    ) ORDER BY created_at,id,kind LIMIT ? OFFSET ?`
   )
     .bind(
       gitedgeTarget,
@@ -207,7 +240,8 @@ async function queryRunnerCandidates(
       limited,
       runner.id,
       runnerLabels,
-      target === null ? RUNNER_CLAIM_CANDIDATE_LIMIT : 1
+      target === null ? RUNNER_CLAIM_CANDIDATE_LIMIT : 1,
+      offset
     )
     .all<RunnerCandidate>();
   return rows.results;
@@ -215,9 +249,15 @@ async function queryRunnerCandidates(
 
 export function listRunnerCandidates(
   env: RunnerEnv,
-  runner: RunnerRow
+  runner: RunnerRow,
+  offset = 0
 ): Promise<RunnerCandidate[]> {
-  return queryRunnerCandidates(env, runner, null);
+  if (runner.hosted_job_kind && runner.hosted_job_id)
+    return queryRunnerCandidates(env, runner, {
+      kind: runner.hosted_job_kind,
+      id: runner.hosted_job_id,
+    });
+  return queryRunnerCandidates(env, runner, null, offset);
 }
 
 export async function loadRunnerCandidate(

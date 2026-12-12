@@ -62,16 +62,17 @@ const JitSchema = z.object({
 async function allowed(
   env: ForgeEnv,
   connection: GithubConnectionRow,
-  runnerId: string | null
+  runnerId: string | null,
+  permitRevoked = false
 ): Promise<boolean> {
   const found = await env.DB.prepare(
     `SELECT 1 FROM repositories p JOIN users u ON u.id=?
      JOIN actions_runners r ON r.id=? AND r.namespace_id=p.namespace_id
      JOIN users runner_owner ON runner_owner.id=r.created_by AND runner_owner.disabled_at IS NULL
      WHERE p.id=? AND p.deleted_at IS NULL AND p.archived=0 AND p.actions_enabled=1
-     AND u.disabled_at IS NULL AND r.revoked_at IS NULL AND (r.repository_id IS NULL OR r.repository_id=p.id)`
+     AND u.disabled_at IS NULL AND (r.revoked_at IS NULL OR ?=1) AND (r.repository_id IS NULL OR r.repository_id=p.id)`
   )
-    .bind(connection.created_by, runnerId, connection.repository_id)
+    .bind(connection.created_by, runnerId, connection.repository_id, Number(permitRevoked))
     .first();
   return (
     connection.enabled === 1 &&
@@ -85,7 +86,7 @@ async function cleanup(
   env: ForgeEnv,
   job: GitHubRunnerJobRecord,
   connection: GithubConnectionRow
-): Promise<void> {
+): Promise<string | null> {
   const credentials = await githubCredentials(env, connection);
   let runnerId = job.github_runner_id;
   if (runnerId === null && job.cleanup_pending === 1) {
@@ -105,6 +106,14 @@ async function cleanup(
     runnerId = inventory.runners.find((runner) => runner.name === `gitedge-${job.id}`)?.id ?? null;
     if (runnerId === null && inventory.total_count > inventory.runners.length)
       throw new Error("github_runner_inventory_truncated");
+    if (runnerId !== null) {
+      const current = await env.DB.prepare(
+        "SELECT 1 FROM actions_github_runner_jobs WHERE id=? AND status='completed' AND cleanup_pending=1 AND lease_hash IS ? AND github_runner_id IS ?"
+      )
+        .bind(job.id, job.lease_hash, job.github_runner_id)
+        .first();
+      if (!current) return null;
+    }
   }
   if (runnerId !== null) {
     try {
@@ -135,19 +144,21 @@ async function cleanup(
       remote.head_sha !== job.head_oid)
   )
     throw new Error("github_runner_job_mismatch");
+  const owner =
+    remote?.status === "queued" && job.started_at !== null && job.completed_at !== null
+      ? await env.DB.prepare(
+          "SELECT created_by,namespace_id,revoked_at FROM actions_runners WHERE id=?"
+        )
+          .bind(job.runner_id)
+          .first<{ created_by: string; namespace_id: string; revoked_at: number | null }>()
+      : null;
   if (
-    remote?.status === "queued" &&
+    owner &&
     job.started_at !== null &&
     job.completed_at !== null &&
-    (job.conclusion !== "cancelled" || job.assigned === 0) &&
-    (await allowed(env, connection, job.runner_id))
+    (job.conclusion !== "cancelled" || job.assigned === 0 || owner.revoked_at !== null) &&
+    (await allowed(env, connection, job.runner_id, owner.revoked_at !== null))
   ) {
-    const owner = await env.DB.prepare(
-      "SELECT created_by,namespace_id FROM actions_runners WHERE id=?"
-    )
-      .bind(job.runner_id)
-      .first<{ created_by: string; namespace_id: string }>();
-    if (!owner) throw new Error("github_runner_owner_missing");
     const changed = await env.DB.batch([
       env.DB.prepare(
         `UPDATE actions_github_runner_jobs SET status='queued',runner_id=NULL,github_runner_id=NULL,
@@ -184,7 +195,7 @@ async function cleanup(
         "github-runner:demand-requeued",
         { id: job.id, githubJobId: job.github_job_id }
       );
-      return;
+      return owner.namespace_id;
     }
   }
   let conclusion = job.conclusion;
@@ -200,13 +211,14 @@ async function cleanup(
           ? "cancelled"
           : "failure";
   }
-  if (await retryNetworkJob(env, job, connection, remote)) return;
+  if (await retryNetworkJob(env, job, connection, remote)) return null;
   await env.DB.prepare(
     `UPDATE actions_github_runner_jobs SET cleanup_pending=0,conclusion=? WHERE id=? AND status='completed'
      AND github_runner_id IS ? AND lease_hash IS ?`
   )
     .bind(conclusion, job.id, job.github_runner_id, job.lease_hash)
     .run();
+  return null;
 }
 
 async function retryNetworkJob(
@@ -381,6 +393,8 @@ export async function githubRunnerOperation(request: Request, env: ForgeEnv): Pr
     .bind(parsed.data.id)
     .first<GitHubRunnerJobRecord>();
   if (!job) return errorResponse(404, "not_found", "Runner demand was not found.");
+  if (job.lease_hash !== parsed.data.leaseHash)
+    return errorResponse(409, "conflict", "Runner lease has changed.");
   const connection = await env.DB.prepare("SELECT * FROM forge_github_connections WHERE id=?")
     .bind(job.connection_id)
     .first<GithubConnectionRow>();
@@ -389,8 +403,11 @@ export async function githubRunnerOperation(request: Request, env: ForgeEnv): Pr
     if (parsed.data.operation === "cleanup") {
       if (job.status !== "completed")
         return errorResponse(409, "conflict", "Runner is still leased.");
-      await cleanup(env, job, connection);
-      return dataResponse({ cleaned: true });
+      const requeuedNamespaceId = await cleanup(env, job, connection);
+      return dataResponse({
+        cleaned: true,
+        ...(requeuedNamespaceId ? { requeuedNamespaceId } : {}),
+      });
     }
     if (
       job.status !== "running" ||
@@ -448,23 +465,23 @@ export async function githubRunnerOperation(request: Request, env: ForgeEnv): Pr
     );
     const stored = await env.DB.prepare(
       `UPDATE actions_github_runner_jobs SET github_runner_id=?,cleanup_pending=1
-       WHERE id=? AND status='running' AND github_runner_id IS NULL AND lease_expires_at>?
+       WHERE id=? AND status='running' AND lease_hash IS ? AND github_runner_id IS NULL AND lease_expires_at>?
        AND EXISTS (SELECT 1 FROM actions_runners r WHERE r.id=runner_id AND r.revoked_at IS NULL)
        AND EXISTS (SELECT 1 FROM forge_github_connections c WHERE c.id=connection_id AND c.enabled=1 AND c.runner_enabled=1)`
     )
-      .bind(jit.runner.id, job.id, Date.now())
+      .bind(jit.runner.id, job.id, job.lease_hash, Date.now())
       .run();
     if (stored.meta.changes !== 1) {
       await githubRequest(credentials.token, `${path}/actions/runners/${jit.runner.id}`, "DELETE");
       return dataResponse({ allowed: false, assigned: false });
     }
     if (!(await allowed(env, connection, job.runner_id))) {
-      await env.DB.prepare(
-        "UPDATE actions_github_runner_jobs SET status='completed',conclusion='cancelled',completed_at=? WHERE id=?"
+      const cancelled = await env.DB.prepare(
+        "UPDATE actions_github_runner_jobs SET status='completed',conclusion='cancelled',completed_at=? WHERE id=? AND status='running' AND lease_hash IS ? RETURNING *"
       )
-        .bind(Date.now(), job.id)
-        .run();
-      await cleanup(env, { ...job, github_runner_id: jit.runner.id }, connection);
+        .bind(Date.now(), job.id, job.lease_hash)
+        .first<GitHubRunnerJobRecord>();
+      if (cancelled) await cleanup(env, cancelled, connection);
       return dataResponse({ allowed: false, assigned: false });
     }
     return dataResponse({
@@ -474,8 +491,10 @@ export async function githubRunnerOperation(request: Request, env: ForgeEnv): Pr
     });
   } catch (cause) {
     if (parsed.data.operation === "start")
-      await env.DB.prepare("UPDATE actions_github_runner_jobs SET cleanup_pending=1 WHERE id=?")
-        .bind(job.id)
+      await env.DB.prepare(
+        "UPDATE actions_github_runner_jobs SET cleanup_pending=1 WHERE id=? AND status='running' AND lease_hash IS ?"
+      )
+        .bind(job.id, job.lease_hash)
         .run();
     createLogger(env.LOG_LEVEL, { service: "github-runner" }).warn(
       "github-runner:operation-failed",

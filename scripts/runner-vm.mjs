@@ -306,6 +306,8 @@ export async function recoverJobVms(pool) {
     throw new Error("The configured VM disks exceed available host storage.");
 }
 
+export class VmCleanupError extends AggregateError {}
+
 export async function createJobVm(config, signal, address = config.addresses[0]) {
   const id = randomUUID();
   const directory = path.join(config.vmRoot, "runs", id);
@@ -370,8 +372,12 @@ export async function createJobVm(config, signal, address = config.addresses[0])
     return {
       ...vm,
       async dispose() {
-        await vm.dispose();
-        await rm(directory, { recursive: true });
+        try {
+          await vm.dispose();
+          await rm(directory, { recursive: true });
+        } catch (error) {
+          throw new VmCleanupError([error], `VM cleanup requires attention: ${directory}`);
+        }
       },
     };
   } catch (error) {
@@ -381,7 +387,7 @@ export async function createJobVm(config, signal, address = config.addresses[0])
       else await recoverQemuVm(machine, { id, directory });
       await rm(directory, { recursive: true });
     } catch (cleanupError) {
-      throw new AggregateError(
+      throw new VmCleanupError(
         [error, cleanupError],
         `VM cleanup requires attention: ${directory}`
       );
@@ -486,58 +492,72 @@ export async function verifyVmImage(config, signal) {
 }
 
 export function vmSlot(pool, config, sharedSlot, ledger) {
-  const held = new Map();
+  const held = new Set();
   const availableMemoryMiB = () => {
     if (config.driver !== "qemu") return os.freemem() / mebibyte;
     const match = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(readFileSync("/proc/meminfo", "utf8"));
     if (!match) throw new Error("Linux MemAvailable is unavailable for QEMU admission.");
     return Number(match[1]) / 1024;
   };
-  const canAllocate = () =>
-    held.size < config.slots &&
-    ledger.memory + config.machine.memoryMiB <= pool.memoryBudgetMiB &&
-    ledger.cpus + config.machine.cpus <= pool.cpuBudget &&
-    // Virtualization.framework backs Tart guest memory on demand, so host free pages do not gate it.
-    (config.driver === "tart" ||
-      availableMemoryMiB() >= config.machine.memoryMiB + (config.driver === "hyperv" ? 8192 : 0));
+  const memoryBlock = () => {
+    if (config.driver === "tart" || held.size >= config.slots) return;
+    const availableMiB = Math.floor(availableMemoryMiB());
+    const requiredMiB = config.machine.memoryMiB + (config.driver === "hyperv" ? 8192 : 0);
+    const startingMiB = ledger.startingMiB;
+    if (availableMiB < requiredMiB + startingMiB) return { availableMiB, requiredMiB, startingMiB };
+  };
+  const starting = config.driver === "hyperv" ? config.machine.memoryMiB : 0;
   return {
     size: config.slots,
-    busy: () => (canAllocate() ? held.size : config.slots),
+    busy: () => held.size,
+    memoryBlock,
     subscribe: (listener) => sharedSlot.subscribe(listener),
-    claimAddress() {
-      const entry = [...held].find(([, running]) => !running);
-      if (!entry) throw new Error("The VM job has no reserved address.");
-      held.set(entry[0], true);
-      return entry[0];
-    },
     async tryAcquire() {
-      if (!canAllocate()) return undefined;
+      if (
+        held.size >= config.slots ||
+        ledger.memory + config.machine.memoryMiB > pool.memoryBudgetMiB ||
+        ledger.cpus + config.machine.cpus > pool.cpuBudget ||
+        memoryBlock()
+      )
+        return undefined;
       const address = config.addresses.find((entry) => !held.has(entry));
-      held.set(address, false);
+      held.add(address);
+      let started = false;
+      // Hyper-V has not charged the host for a VM that has only reserved a slot.
+      ledger.startingMiB += starting;
       ledger.memory += config.machine.memoryMiB;
       ledger.cpus += config.machine.cpus;
       const undo = () => {
+        if (!started) ledger.startingMiB -= starting;
         held.delete(address);
         ledger.memory -= config.machine.memoryMiB;
         ledger.cpus -= config.machine.cpus;
       };
-      let release;
+      let reservation;
       try {
-        release = await sharedSlot.tryAcquire();
+        reservation = await sharedSlot.tryAcquire();
       } catch (error) {
         undo();
         throw error;
       }
-      if (!release) {
+      if (!reservation) {
         undo();
         return undefined;
       }
       let released = false;
-      return async () => {
-        if (released) return;
-        released = true;
-        undo();
-        await release();
+      return {
+        address,
+        started() {
+          if (started || released) throw new Error("The VM reservation is no longer starting.");
+          started = true;
+          ledger.startingMiB -= starting;
+        },
+        async release() {
+          if (released) return;
+          released = true;
+          undo();
+          await reservation.release();
+        },
       };
     },
   };
@@ -562,5 +582,6 @@ export async function getVmCapacity(config, slot) {
     gpus: [],
     slots: slot.size,
     busy: slot.busy(),
+    vmMemoryBlock: slot.memoryBlock(),
   };
 }

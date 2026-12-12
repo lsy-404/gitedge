@@ -12,6 +12,7 @@ import {
   RUNNER_CAPACITY_STALE_MS,
   type JobClaim,
   type RegisteredRunner,
+  type RunnerJobKind,
   type RunnerHistory,
   type RunnerHistoryItem,
   type RegisteredRunnerType,
@@ -21,7 +22,6 @@ import {
 } from "../../../packages/contracts/src/runners";
 import {
   eligibilityReasons,
-  hasNeedLabels,
   matchesLabels,
   parseJobClaim,
   LIMITED_CONNECT_LABEL,
@@ -29,6 +29,7 @@ import {
 } from "../../../packages/contracts/runner-scheduling.mjs";
 import { errorResponse } from "../../../src/worker/common/http";
 import { accountScope, readGithubQuota, readRunnerSettings } from "./github-quota";
+import { readRunnerUsage, runnerHasSlot, type RunnerUsage } from "./runner-scheduler";
 import { readColabOverview } from "./colab-runners";
 import { readRunnerDeviceHealth, type DeviceHealthEnv } from "./device-health";
 
@@ -48,6 +49,7 @@ interface RunnerDbRow {
   revoked_at: number | null;
   capacity_json: string | null;
   capacity_reported_at: number | null;
+  expires_at: number | null;
   budget_json: string | null;
   held_until: number | null;
   consecutive_failures: number;
@@ -141,7 +143,7 @@ function parseRunner(row: RunnerDbRow): RegisteredRunner {
 }
 
 const runnerSelect = `SELECT r.id,r.name,r.namespace_id,r.repository_id,r.created_by,r.labels_json,r.created_at,
-  r.last_seen_at,r.revoked_at,r.capacity_json,r.capacity_reported_at,r.budget_json,r.held_until,
+  r.last_seen_at,r.revoked_at,r.capacity_json,r.capacity_reported_at,r.expires_at,r.budget_json,r.held_until,
   r.consecutive_failures,r.connected,r.runner_type,r.hosted_type,n.slug AS owner,p.slug AS repository
   FROM actions_runners r JOIN namespaces n ON n.id=r.namespace_id
   LEFT JOIN repositories p ON p.id=r.repository_id`;
@@ -228,9 +230,9 @@ function runnerUsageReasons(
   row: RunnerDbRow,
   labels: string[],
   claim: JobClaim,
-  usedMinutes: number,
   now: number,
-  busy: boolean
+  kind: RunnerJobKind,
+  usage: RunnerUsage | undefined
 ): string[] {
   const reasons: string[] = [];
   const runnerLabels = safeLabels(row.labels_json);
@@ -240,20 +242,17 @@ function runnerUsageReasons(
       if (!runnerLabels.some((available) => available.toLowerCase() === label.toLowerCase()))
         reasons.push(`label:${label}`);
   }
-  if (busy) reasons.push("busy");
   if (row.held_until !== null && row.held_until > now) reasons.push("held");
   if (runnerOffline(row, now)) reasons.push("offline");
   const capacity =
     row.capacity_reported_at !== null && row.capacity_reported_at >= now - RUNNER_CAPACITY_STALE_MS
       ? parseJson(row.capacity_json, (value) => RunnerCapacitySchema.parse(value))
       : null;
+  if (row.expires_at !== null && row.expires_at <= now) reasons.push("runner-expired");
+  if (capacity?.vmMemoryBlock) reasons.push("vm-memory");
+  else if (capacity && usage && !runnerHasSlot(capacity, usage, kind)) reasons.push("busy");
   const budget = parseJson(row.budget_json, (value) => RunnerBudgetSchema.parse(value));
-  reasons.push(
-    ...eligibilityReasons(capacity, budget, usedMinutes, claim, {
-      allowUnknownLegacy: !hasNeedLabels(labels),
-      explicitNeeds: hasNeedLabels(labels),
-    })
-  );
+  reasons.push(...eligibilityReasons(capacity, budget, usage?.minutes ?? 0, claim));
   return [...new Set(reasons)];
 }
 
@@ -361,7 +360,7 @@ export async function handleRunnerOverview(
       ? [JSON.stringify(user.token.repositoryIds)]
       : [];
     const cutoff = now - 86_400_000;
-    const [statsResult, currentEdge, currentGithub, sampleResult, connections, queue] =
+    const [statsResult, currentEdge, currentGithub, usage, sampleResult, connections, queue] =
       await Promise.all([
         env.DB.prepare(
           `WITH selected_runner_ids AS (SELECT value AS id FROM json_each(?))
@@ -417,6 +416,7 @@ export async function handleRunnerOverview(
         )
           .bind(JSON.stringify(ids), user.id, user.id, user.id)
           .all<RunningDbRow>(),
+        readRunnerUsage(env.DB, ids, now),
         env.DB.prepare(
           `SELECT runner_id,(minute/15)*15 AS minute,AVG(load1) AS load1,MIN(mem_free_mb) AS mem_free_mb,MAX(busy) AS busy
         FROM actions_runner_samples WHERE runner_id IN (SELECT value FROM json_each(?)) AND minute>=?
@@ -505,19 +505,12 @@ export async function handleRunnerOverview(
       const blockedBy: Record<string, string[]> = {};
       for (const runner of runnerRows) {
         const runnerView = names.get(runner.id)!;
-        const namespaceMatches = runner.owner === job.repository.split("/")[0];
+        const namespaceMatches = runner.namespace_id === job.namespace_id;
         const repositoryMatches =
-          runner.repository === null || runner.repository === job.repository.split("/")[1];
+          runner.repository_id === null || runner.repository_id === job.repository_id;
         const reasons =
           namespaceMatches && repositoryMatches
-            ? runnerUsageReasons(
-                runner,
-                labels,
-                claim,
-                (stats.get(runner.id)?.busy_ms ?? 0) / 60_000,
-                now,
-                running.has(runner.id)
-              )
+            ? runnerUsageReasons(runner, labels, claim, now, job.kind, usage.get(runner.id))
             : ["scope"];
         if (
           job.network_retry_key &&
@@ -553,7 +546,11 @@ export async function handleRunnerOverview(
         return {
           ...names.get(row.id)!,
           type: row.hosted_type ?? row.runner_type,
-          state: displayState(row, current !== null, now),
+          state: displayState(
+            row,
+            current !== null || Boolean(capacity?.busy || capacity?.vmMemoryBlock),
+            now
+          ),
           capacity,
           capacityReportedAt: row.capacity_reported_at,
           budget,

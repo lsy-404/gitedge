@@ -28,12 +28,31 @@ const counts = computed(() => {
   };
 });
 
+const reasonKeys: Record<string, string> = {
+  scope: "runnerReason_scope",
+  "limited-connect": "runnerReason_limited_connect",
+  "retry-device": "runnerReason_retry_device",
+  "runner-expired": "runnerReason_runner_expired",
+  "vm-memory": "runnerReason_vm_memory",
+  busy: "runnerReason_busy",
+  held: "runnerReason_held",
+  "capacity-unknown": "runnerReason_capacity_unknown",
+  mem: "runnerReason_mem",
+  cpu: "runnerReason_cpu",
+  disk: "runnerReason_disk",
+  gpu: "runnerReason_gpu",
+  load: "runnerReason_load",
+  "budget-job": "runnerReason_budget_job",
+  "budget-daily": "runnerReason_budget_daily",
+  "claim-invalid": "runnerReason_claim_invalid",
+  offline: "runnerReason_offline",
+};
+
 function reasonText(code: string): string {
-  const [kind, detail] = code.split(":", 2);
-  const key = `runnerReason_${kind.replaceAll("-", "_")}`;
-  if (kind === "label") return t(key, { label: detail });
-  if (kind === "tool") return t(key, { tool: detail });
-  return t(key);
+  if (code.startsWith("label:")) return t("runnerReason_label", { label: code.slice(6) });
+  if (code.startsWith("tool:")) return t("runnerReason_tool", { tool: code.slice(5) });
+  const key = reasonKeys[code];
+  return key ? t(key) : code;
 }
 </script>
 

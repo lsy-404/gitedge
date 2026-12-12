@@ -823,10 +823,18 @@ export async function storeRunnerReport(
     .bind(JSON.stringify(capacity), budget ? JSON.stringify(budget) : null, now, now, runner.id)
     .run();
   await env.DB.prepare(
-    `INSERT OR IGNORE INTO actions_runner_samples (runner_id,minute,load1,mem_free_mb,busy)
-     VALUES (?,?,?,?,?)`
+    `INSERT INTO actions_runner_samples (runner_id,minute,load1,mem_free_mb,busy)
+     VALUES (?,?,?,?,?) ON CONFLICT(runner_id,minute) DO UPDATE SET
+       busy=MAX(busy,excluded.busy),mem_free_mb=MIN(mem_free_mb,excluded.mem_free_mb),
+       load1=COALESCE(excluded.load1,load1)`
   )
-    .bind(runner.id, Math.floor(now / 60_000), capacity.load1, capacity.memFreeMb, capacity.busy)
+    .bind(
+      runner.id,
+      Math.floor(now / 60_000),
+      capacity.load1,
+      capacity.memFreeMb,
+      Number(capacity.busy > 0)
+    )
     .run();
 }
 

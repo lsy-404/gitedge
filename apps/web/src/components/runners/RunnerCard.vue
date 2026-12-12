@@ -116,6 +116,15 @@ async function remove(): Promise<void> {
       </div>
     </header>
 
+    <p v-if="runner.capacity?.vmMemoryBlock && runner.state !== 'offline'" class="row-meta">
+      {{
+        t("runnerVmMemoryBlock", {
+          available: runner.capacity.vmMemoryBlock.availableMiB,
+          required: runner.capacity.vmMemoryBlock.requiredMiB,
+          starting: runner.capacity.vmMemoryBlock.startingMiB,
+        })
+      }}
+    </p>
     <div v-if="selfHosted" class="runner-type-editor">
       <label :for="`runner-type-${runner.id}`">{{ t("runnerType") }}</label>
       <select

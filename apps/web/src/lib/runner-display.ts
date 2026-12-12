@@ -65,6 +65,7 @@ export function availableSlots(runners: RunnerOverviewRunner[], type: RunnerType
       (runner) => runner.type === type && (runner.state === "idle" || runner.state === "busy")
     )
     .reduce((sum, runner) => {
+      if (runner.capacity?.vmMemoryBlock) return sum;
       const count = slotCount(runner);
       return count ? sum + Math.max(0, count.total - count.used) : sum;
     }, 0);

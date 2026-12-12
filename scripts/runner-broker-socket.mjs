@@ -143,31 +143,6 @@ export async function runDispatchSocket({
   log = console,
   createSocket = (url, options) => new WebSocket(url, options),
 }) {
-  let socket;
-  let reports = Promise.resolve();
-  let lastReportAt = 0; // of the current connection
-  const send = (frame) => {
-    const text = JSON.stringify(frame);
-    if (Buffer.byteLength(text) > maxOutboundBytes) throw new Error("Outbound frame is too large.");
-    if (socket?.readyState !== WebSocket.OPEN) return false;
-    socket.send(text);
-    return true;
-  };
-  const sendReport = () => {
-    reports = reports
-      .then(async () => {
-        if (socket?.readyState !== WebSocket.OPEN) return;
-        const frame = await withDeadline(Promise.resolve().then(buildReport), reportDeadlineMs);
-        if (send(frame)) {
-          lastReportAt = Date.now();
-          onReportSent?.(lastReportAt);
-        }
-      })
-      .catch((error) => log.error(`${label}: could not send report: ${printable(error.message)}`));
-    return reports;
-  };
-  const control = { send, sendReport };
-
   const connect = () =>
     new Promise((resolve) => {
       const ws = createSocket(dispatchUrl(origin), {
@@ -177,7 +152,33 @@ export async function runDispatchSocket({
         followRedirects: false,
         perMessageDeflate: false,
       });
-      socket = ws;
+      let reports = Promise.resolve();
+      let lastReportAt = 0; // of the current connection
+      const send = (frame) => {
+        const text = JSON.stringify(frame);
+        if (Buffer.byteLength(text) > maxOutboundBytes)
+          throw new Error("Outbound frame is too large.");
+        if (settled || ws.readyState !== WebSocket.OPEN) return false;
+        ws.send(text);
+        return true;
+      };
+      const sendReport = () => {
+        reports = reports
+          .then(async () => {
+            if (settled || ws.readyState !== WebSocket.OPEN) return;
+            const frame = await withDeadline(Promise.resolve().then(buildReport), reportDeadlineMs);
+            if (send(frame)) {
+              lastReportAt = Date.now();
+              onReportSent?.(lastReportAt);
+            }
+          })
+          .catch((error) =>
+            log.error(`${label}: could not send report: ${printable(error.message)}`)
+          );
+        return reports;
+      };
+      const control = { send, sendReport };
+
       let opened = false;
       let settled = false;
       let alive = true;
@@ -188,7 +189,6 @@ export async function runDispatchSocket({
         settled = true;
         timers.forEach(clearInterval);
         signal.removeEventListener("abort", stop);
-        if (socket === ws) socket = undefined;
         if (opened) onClose();
         resolve({ ...outcome, opened, uptime: opened ? Date.now() - openedAt.value : 0 });
       };
@@ -225,6 +225,7 @@ export async function runDispatchSocket({
         alive = true;
       });
       ws.on("message", (data, isBinary) => {
+        if (settled || signal.aborted) return;
         if (isBinary) return violation("binary frame");
         let frame;
         try {
@@ -287,50 +288,58 @@ export function createDispatchSession({
   label,
   slot,
   getCapacity,
-  validateOffer,
+  reserveOffer,
   runJob,
   signal,
   log = console,
 }) {
   let current;
   let control; // set while a socket is open
-  let handshaking = false;
   const jobs = new Set();
 
   const releaseOffer = async (offer) => {
-    const release = offer.release;
-    offer.release = undefined;
+    const reservation = offer.reservation;
+    offer.reservation = undefined;
     if (current === offer) current = undefined;
-    await release?.();
+    offer.releaseReservation?.();
+    offer.releaseReservation = undefined;
+    if (reservation)
+      await reservation
+        .release()
+        .catch((error) => log.error(`${label}: slot release failed: ${printable(error.message)}`));
   };
-  const decline = (offerId, reason) => control?.send({ type: "decline", offerId, reason });
-
-  const handleOffer = async (frame) => {
+  const handleOffer = async (frame, connection) => {
+    const decline = (offerId, reason) => {
+      if (control === connection) connection.send({ type: "decline", offerId, reason });
+    };
     if (current) return decline(frame.offerId, "busy");
     const offer = { offerId: frame.offerId, phase: "offering" };
     current = offer;
-    handshaking = true;
     try {
-      offer.release = await slot.tryAcquire({ exclusive: frame.kind === "gitedge" });
-      if (!offer.release) {
-        current = undefined;
+      offer.reservation = await slot.tryAcquire({ exclusive: frame.kind === "gitedge" });
+      if (!offer.reservation) {
+        if (current === offer) current = undefined;
         return decline(frame.offerId, "slot-busy");
       }
       if (offer.cancelled) return releaseOffer(offer);
       try {
-        validateOffer(frame.labels, await getCapacity());
+        const capacity = await getCapacity();
+        if (offer.cancelled || control !== connection) return releaseOffer(offer);
+        offer.releaseReservation = reserveOffer(frame.labels, capacity);
       } catch {
         await releaseOffer(offer);
         return decline(frame.offerId, "capacity-mismatch");
       }
-      if (offer.cancelled || !control?.send({ type: "accept", offerId: frame.offerId }))
+      if (
+        offer.cancelled ||
+        control !== connection ||
+        !connection.send({ type: "accept", offerId: frame.offerId })
+      )
         return releaseOffer(offer);
       offer.phase = "accepted";
     } catch (error) {
       await releaseOffer(offer);
       throw error;
-    } finally {
-      handshaking = false;
     }
   };
 
@@ -340,14 +349,14 @@ export function createDispatchSession({
       throw new ProtocolError("Assignment does not match an accepted offer.");
     offer.phase = "running";
     current = undefined;
-    const job = runJob(frame.claim, signal)
+    const job = runJob(frame.claim, signal, offer.reservation)
       .catch((error) => {
         if (!signal.aborted)
           log.error(`${label}: ${error instanceof Error ? error.message : "Job failed."}`);
       })
       .finally(() => releaseOffer(offer));
     jobs.add(job);
-    void job.finally(() => jobs.delete(job));
+    void job.then(() => jobs.delete(job));
     control?.sendReport();
   };
 
@@ -363,15 +372,16 @@ export function createDispatchSession({
       }
     },
     onSlotChange() {
-      if (!handshaking) control?.sendReport();
+      if (!current) control?.sendReport();
     },
-    async onFrame(frame) {
+    async onFrame(frame, connection) {
+      if (!control || connection !== control) return;
       switch (frame.type) {
         case "ready":
           log.log(`${label}: connected to the dispatcher.`);
           return;
         case "offer":
-          return handleOffer(frame);
+          return handleOffer(frame, connection);
         case "assign":
           return handleAssign(frame);
         case "withdraw":

@@ -56,6 +56,7 @@ import {
   guestEnvironment,
   guestPaths,
   vmSlot,
+  VmCleanupError,
 } from "./runner-vm.mjs";
 import { createRunDirectory } from "./runner-run-root.mjs";
 import { loadRunnerCache, patchRunnerCacheEnvironment, cacheEnvironment } from "./runner-cache.mjs";
@@ -575,8 +576,6 @@ async function acquireActionsSlot(index) {
 }
 
 async function runClaimedGitHub(profile, claim, signal) {
-  profile = runnerProfileForClaim(profile, claim);
-  validateProfileHostLabels(profile.labels);
   const { run, leaseToken } = claim;
   if (
     typeof run.id !== "string" ||
@@ -607,26 +606,13 @@ async function runClaimedGitHub(profile, claim, signal) {
     claim.leaseExpiresAt <= Date.now()
   )
     throw new Error("GitEdge returned invalid GitHub runner execution metadata.");
-  if (
-    run.scope?.owner?.toLowerCase() !== profile.owner.toLowerCase() ||
-    (profile.repository &&
-      run.scope?.repository?.toLowerCase() !== profile.repository.toLowerCase())
-  )
-    throw new Error("GitEdge returned a GitHub repository outside this runner profile.");
   const jobClaim = parseJobClaim(run.labels);
-  if (!eligible(run.labels, profile))
-    throw new Error("GitHub job labels do not match this runner host.");
-  const capacity = await getRunnerCapacity({
-    workDirectories: [profile.directory, actionsState],
-  });
-  validateLocalJobClaim(run.labels, capacity, 360);
   const runId = run.id;
   const execution = AbortSignal.any([
     signal,
     AbortSignal.timeout(localExecutionMinutes(jobClaim, run.timeoutMinutes) * 60_000),
   ]);
-  const runDir = await createRunDirectory(profileState(profile), "run");
-  const runner = path.join(runDir, "runner");
+  let runDir;
   let child;
   let output = "";
   let conclusion = "failure";
@@ -699,6 +685,22 @@ async function runClaimedGitHub(profile, claim, signal) {
     }
   });
   try {
+    profile = runnerProfileForClaim(profile, claim);
+    validateProfileHostLabels(profile.labels);
+    if (
+      run.scope?.owner?.toLowerCase() !== profile.owner.toLowerCase() ||
+      (profile.repository &&
+        run.scope?.repository?.toLowerCase() !== profile.repository.toLowerCase())
+    )
+      throw new Error("GitEdge returned a GitHub repository outside this runner profile.");
+    if (!eligible(run.labels, profile))
+      throw new Error("GitHub job labels do not match this runner host.");
+    const capacity = await getRunnerCapacity({
+      workDirectories: [profile.directory, actionsState],
+    });
+    validateLocalJobClaim(run.labels, capacity, 360);
+    runDir = await createRunDirectory(profileState(profile), "run");
+    const runner = path.join(runDir, "runner");
     await mkdir(runner);
     await cp(path.join(profile.runnerPath, "bin"), path.join(runner, "bin"), {
       recursive: true,
@@ -752,20 +754,32 @@ async function runClaimedGitHub(profile, claim, signal) {
     );
   } finally {
     heartbeatController.abort();
-    if (child && child.exitCode === null) await killChild(child);
+    const cleanup = async (operation) => {
+      try {
+        await operation();
+      } catch (error) {
+        executionError ??= error;
+        if (conclusion === "success") conclusion = "failure";
+        output = `${output}\n${error instanceof Error ? error.message : "Cleanup failed."}`.slice(
+          -32_768
+        );
+      }
+    };
+    if (child && child.exitCode === null) await cleanup(() => killChild(child));
     await heartbeat.catch(() => {});
-    await cacheProxy?.close();
-    await rm(runner, { recursive: true, force: true });
+    if (cacheProxy) await cleanup(() => cacheProxy.close());
+    if (runDir) await cleanup(() => rm(runDir, { recursive: true, force: true }));
     await complete().catch((error) => {
       console.error(`Could not report GitHub run ${runId}: ${error.message}`);
     });
-    await rm(runDir, { recursive: true, force: true });
     if (conclusion !== "success") {
       const logs = path.join(profile.directory, "logs");
-      await mkdir(logs, { recursive: true, mode: 0o700 });
-      await chmod(logs, 0o700);
       const logFile = path.join(logs, `${runId}.log`);
-      await writePrivate(logFile, logTail());
+      await cleanup(async () => {
+        await mkdir(logs, { recursive: true, mode: 0o700 });
+        await chmod(logs, 0o700);
+        await writePrivate(logFile, logTail());
+      });
       console.error(`GitHub run ${runId}: ${conclusion}. Log: ${logFile}`);
     }
     console.log(`GitHub run ${runId}: ${conclusion}.`);
@@ -1470,7 +1484,7 @@ async function renewIsolatedLease(profile, claim, signal, expiresAt = claim.leas
   return data.leaseExpiresAt;
 }
 
-async function runIsolatedClaim(profile, claim, signal, cache) {
+async function runIsolatedClaim(profile, claim, signal, cache, reservation) {
   if (!/^[0-9a-f-]{36}$/i.test(claim.run.id) || !/^[0-9a-f]{64}$/i.test(claim.leaseToken))
     throw new Error("Invalid isolated job lease identity.");
   const stop = new AbortController();
@@ -1501,12 +1515,16 @@ async function runIsolatedClaim(profile, claim, signal, cache) {
     }
   });
   let vm;
+  let phase = "capacity check";
   let cacheSession;
   try {
     const capacity = await getVmCapacity(profile.vm, profile.vmSlot);
     validateLocalJobClaim(claim.run.labels ?? profile.labels, capacity, claim.run.timeoutMinutes);
-    const address = profile.vmSlot.claimAddress();
+    const { address } = reservation;
+    phase = "VM startup";
     vm = await createJobVm(profile.vm, executionSignal, address);
+    reservation.started();
+    phase = "guest preparation";
     cacheSession = cache?.createSession(profile, claim, address);
     console.log(
       `${new Date().toISOString()} VM ${vm.name} started for ${profile.id} run ${claim.run.id}.`
@@ -1537,6 +1555,7 @@ async function runIsolatedClaim(profile, claim, signal, cache) {
     );
     if (payload.length > 1_400_000)
       throw new Error("The isolated job payload exceeds its transport limit.");
+    phase = "guest launch";
     const task = await vm.start({
       command:
         profile.vm.guest.platform === "windows"
@@ -1560,6 +1579,7 @@ async function runIsolatedClaim(profile, claim, signal, cache) {
     payload.fill(0);
     bootstrapStop.abort();
     await renew;
+    phase = "guest execution";
     const result = await task.done;
     const redacted = (data) =>
       Buffer.from(data)
@@ -1597,7 +1617,7 @@ async function runIsolatedClaim(profile, claim, signal, cache) {
               runId: claim.run.id,
               leaseToken: claim.leaseToken,
               conclusion: cancelled ? "cancelled" : "failure",
-              log: "The isolated execution did not complete.",
+              log: `The isolated execution did not complete during ${phase} (${profile.vm.driver}).`,
             }
       ),
     }).catch(() => {});
@@ -1605,11 +1625,16 @@ async function runIsolatedClaim(profile, claim, signal, cache) {
   } finally {
     bootstrapStop.abort();
     await renew;
-    if (vm) {
-      await vm.dispose();
-      console.log(`${new Date().toISOString()} VM ${vm.name} reclaimed after run ${claim.run.id}.`);
+    try {
+      await cacheSession?.close();
+    } finally {
+      if (vm) {
+        await vm.dispose();
+        console.log(
+          `${new Date().toISOString()} VM ${vm.name} reclaimed after run ${claim.run.id}.`
+        );
+      }
     }
-    await cacheSession?.close();
   }
 }
 
@@ -1789,12 +1814,12 @@ async function serve(state, exitStatusOnSupersede, { slots, supervised, once, ex
     ? [...vmPools.configs.values()].reduce((sum, config) => sum + config.slots, 0)
     : (slots ?? Math.max(...profiles.map((profile) => profile.slots ?? 1)));
   const slot = createSlotPool({ size: poolSize, acquireLock: acquireActionsSlot });
-  const ledger = { memory: 0, cpus: 0 };
+  const ledger = { memory: 0, cpus: 0, startingMiB: 0 };
   for (const profile of profiles)
     if (profile.vm) profile.vmSlot = vmSlot(vmPools, profile.vm, slot, ledger);
   const cache = await loadRunnerCache(state, profiles);
-  let reservedMemMb = 0; // memory claimed by jobs running on this broker
-  const localCapacity = async (profile) => ({
+  let reservedMemMb = 0;
+  const localCapacity = async (profile, reserveMemory = true) => ({
     ...(await kitReport(state).then((kit) => (kit ? { kit } : {}))),
     ...(await (profile.vm
       ? getVmCapacity(profile.vm, profile.vmSlot)
@@ -1802,19 +1827,16 @@ async function serve(state, exitStatusOnSupersede, { slots, supervised, once, ex
           workDirectories: [profile.directory, actionsState],
           busy: slot.busy(),
           slots: slot.size,
-          reservedMemMb,
+          reservedMemMb: reserveMemory ? reservedMemMb : 0,
         }))),
     cache: cache?.capacity(profile) ?? { supported: false },
   });
-  const runJob = async (profile, claim, signal) => {
-    if (profile.vm) return runIsolatedClaim(profile, claim, signal, cache);
+  const runJob = async (profile, claim, signal, reservation) => {
+    if (profile.vm) return runIsolatedClaim(profile, claim, signal, cache, reservation);
     const cacheSession = cache?.createSession(profile, claim);
-    const memMb = parseJobClaim(claim.run.labels ?? []).memMb;
-    reservedMemMb += memMb;
     try {
       await runAssignedClaim({ ...profile, cacheEndpoint: cacheSession?.url }, claim, signal);
     } finally {
-      reservedMemMb -= memMb;
       await cacheSession?.close();
     }
   };
@@ -1823,6 +1845,7 @@ async function serve(state, exitStatusOnSupersede, { slots, supervised, once, ex
   let kitDraining = false;
   let assigned = false;
   let hostedError;
+  let recoveryError;
   const expiry = expiresAt
     ? setTimeout(
         () => {
@@ -1836,16 +1859,31 @@ async function serve(state, exitStatusOnSupersede, { slots, supervised, once, ex
     const session = createDispatchSession({
       label,
       slot: profile.vmSlot ?? slot,
-      getCapacity: () => localCapacity(profile),
-      validateOffer: (labels, capacity) => validateLocalJobClaim(labels, capacity, 360),
-      runJob: async (claim, signal) => {
+      getCapacity: () => localCapacity(profile, false),
+      reserveOffer: (labels, capacity) => {
+        const available = profile.vm
+          ? capacity
+          : { ...capacity, memFreeMb: Math.max(0, capacity.memFreeMb - reservedMemMb) };
+        const demand = validateLocalJobClaim(labels, available, 360);
+        if (profile.vm) return;
+        reservedMemMb += demand.memMb;
+        return () => {
+          reservedMemMb -= demand.memMb;
+        };
+      },
+      runJob: async (claim, signal, reservation) => {
         if (once) {
           assigned = true;
           reconnect.abort();
         }
         try {
-          await runJob(profile, claim, signal);
+          await runJob(profile, claim, signal, reservation);
         } catch (error) {
+          if (error instanceof VmCleanupError) {
+            recoveryError = error;
+            // Drain before the supervisor restarts the worker and recovers the remaining VMs.
+            for (const client of clients) client.reconnect.abort();
+          }
           if (once) hostedError = error;
           throw error;
         } finally {
@@ -1877,10 +1915,10 @@ async function serve(state, exitStatusOnSupersede, { slots, supervised, once, ex
       onReportSent: (at) => {
         liveness.lastReportAt = Math.max(liveness.lastReportAt, at);
       },
-      onFrame: (frame) => {
+      onFrame: (frame, connection) => {
         if (frame.kit && supervised && process.connected)
           process.send({ type: "kit-available", kit: frame.kit });
-        return session.onFrame(frame);
+        return session.onFrame(frame, connection);
       },
     })
       .catch((error) => {
@@ -1920,13 +1958,13 @@ async function serve(state, exitStatusOnSupersede, { slots, supervised, once, ex
   const retention = setInterval(async () => {
     if (Date.now() - lastRetentionAt < 60 * 60 * 1000) return;
     try {
-      const release = await slot.tryAcquire({ exclusive: true });
-      if (!release) return;
+      const reservation = await slot.tryAcquire({ exclusive: true });
+      if (!reservation) return;
       try {
         await pruneRunArtifacts(runArtifactRoots(state, profiles, actionsState));
         lastRetentionAt = Date.now();
       } finally {
-        await release();
+        await reservation.release();
       }
     } catch (error) {
       console.error(
@@ -1948,6 +1986,7 @@ async function serve(state, exitStatusOnSupersede, { slots, supervised, once, ex
   }
   if (superseded) process.exitCode = exitStatusOnSupersede;
   else if (kitDraining) process.exitCode = KIT_UPDATE_EXIT_STATUS;
+  if (recoveryError) throw recoveryError;
   if (hostedError) throw hostedError;
   return assigned;
 }

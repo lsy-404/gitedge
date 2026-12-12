@@ -74,13 +74,13 @@ export async function queueGithubRunner(request: Request, env: RunnerEnv): Promi
 async function forgeOperation(
   env: RunnerEnv,
   operation: "start" | "status" | "cleanup",
-  id: string
+  job: Pick<GitHubRunnerJobRecord, "id" | "lease_hash">
 ): Promise<unknown> {
   const response = await env.FORGE.fetch(
     new Request("https://forge.internal/internal/github-runner", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ operation, id }),
+      body: JSON.stringify({ operation, id: job.id, leaseHash: job.lease_hash }),
     })
   );
   if (!response.ok) {
@@ -93,25 +93,40 @@ async function forgeOperation(
 
 async function finish(
   env: RunnerEnv,
-  id: string,
+  job: Pick<GitHubRunnerJobRecord, "id" | "lease_hash">,
   conclusion: "success" | "failure" | "cancelled",
-  infrastructureFailure = false
+  infrastructureFailure = false,
+  expiredAt?: number
 ): Promise<void> {
   const changed = await env.DB.prepare(
-    "UPDATE actions_github_runner_jobs SET status='completed',conclusion=?,completed_at=?,cleanup_pending=1 WHERE id=? AND status!='completed' RETURNING runner_id"
+    `UPDATE actions_github_runner_jobs SET status='completed',conclusion=?,completed_at=?,cleanup_pending=1
+     WHERE id=? AND status='running' AND lease_hash IS ?
+       AND (? IS NULL OR lease_expires_at<=? OR started_at+21600000<=?
+         OR NOT EXISTS (SELECT 1 FROM actions_runners r WHERE r.id=actions_github_runner_jobs.runner_id AND r.revoked_at IS NULL))
+     RETURNING runner_id`
   )
-    .bind(conclusion === "success" ? null : conclusion, Date.now(), id)
+    .bind(
+      conclusion === "success" ? null : conclusion,
+      Date.now(),
+      job.id,
+      job.lease_hash,
+      expiredAt ?? null,
+      expiredAt ?? null,
+      expiredAt ?? null
+    )
     .first<{ runner_id: string | null }>();
-  if (changed) {
-    if (infrastructureFailure) await recordRunnerFailure(env, changed.runner_id, Date.now());
-    else await clearRunnerFailures(env, changed.runner_id);
-  }
+  if (!changed) return;
+  if (infrastructureFailure) await recordRunnerFailure(env, changed.runner_id, Date.now());
+  else await clearRunnerFailures(env, changed.runner_id);
   try {
-    await forgeOperation(env, "cleanup", id);
+    const result = z
+      .object({ requeuedNamespaceId: z.string().optional() })
+      .parse(await forgeOperation(env, "cleanup", job));
+    if (result.requeuedNamespaceId) await notifyRunnerDispatch(env, result.requeuedNamespaceId);
   } catch {
     createLogger(env.LOG_LEVEL, { service: "github-runner" }).warn(
       "github-runner:cleanup-pending",
-      { id }
+      { id: job.id }
     );
   }
 }
@@ -137,9 +152,9 @@ export async function claimGithubRunner(
         encodedJitConfig: z.string().optional(),
         githubRunnerId: z.number().int().positive().optional(),
       })
-      .parse(await forgeOperation(env, "start", job.id));
+      .parse(await forgeOperation(env, "start", job));
     if (!result.allowed || !result.encodedJitConfig || !result.githubRunnerId) {
-      await finish(env, job.id, "cancelled");
+      await finish(env, job, "cancelled");
       return null;
     }
     const source = await env.DB.prepare(
@@ -173,7 +188,7 @@ export async function claimGithubRunner(
       leaseExpiresAt: now + GITHUB_RUNNER_LEASE_MS,
     };
   } catch (cause) {
-    await finish(env, job.id, "failure", true);
+    await finish(env, job, "failure", true);
     createLogger(env.LOG_LEVEL, { service: "github-runner" }).warn("github-runner:start-failed", {
       id: job.id,
     });
@@ -203,10 +218,10 @@ export async function githubRunnerLease(
     const parsed = RunnerCompleteInputSchema.parse(input.data);
     if (job.status !== "completed") {
       if ((job.lease_expires_at ?? 0) <= now || (job.started_at ?? 0) + 21_600_000 <= now) {
-        await finish(env, job.id, "failure", true);
+        await finish(env, job, "failure", true, now);
         return errorResponse(409, "conflict", "The job lease expired.");
       }
-      await finish(env, job.id, parsed.conclusion);
+      await finish(env, job, parsed.conclusion);
     }
     return dataResponse({ completed: true });
   }
@@ -215,14 +230,14 @@ export async function githubRunnerLease(
     (job.lease_expires_at ?? 0) <= now ||
     (job.started_at ?? 0) + 21_600_000 <= now
   ) {
-    if (job.status === "running") await finish(env, job.id, "failure", true);
+    if (job.status === "running") await finish(env, job, "failure", true, now);
     return dataResponse({ cancelled: true, assigned: job.assigned === 1, leaseExpiresAt: now });
   }
   const status = z
     .object({ allowed: z.boolean(), assigned: z.boolean() })
-    .parse(await forgeOperation(env, "status", job.id));
+    .parse(await forgeOperation(env, "status", job));
   if (!status.allowed) {
-    await finish(env, job.id, "cancelled");
+    await finish(env, job, "cancelled");
     return dataResponse({ cancelled: true, assigned: status.assigned, leaseExpiresAt: now });
   }
   const renewedAt = Date.now();
@@ -242,29 +257,36 @@ export async function githubRunnerLease(
 export async function expireGithubRunners(env: RunnerEnv): Promise<void> {
   const now = Date.now();
   const expired = await env.DB.prepare(
-    `SELECT j.id FROM actions_github_runner_jobs j LEFT JOIN actions_runners r ON r.id=j.runner_id
+    `SELECT j.id,j.lease_hash FROM actions_github_runner_jobs j LEFT JOIN actions_runners r ON r.id=j.runner_id
      WHERE j.status='running' AND (j.lease_expires_at<=? OR j.started_at+21600000<=? OR r.id IS NULL OR r.revoked_at IS NOT NULL)
      ORDER BY j.started_at LIMIT 20`
   )
     .bind(now, now)
-    .all<{ id: string }>();
-  for (const job of expired.results) await finish(env, job.id, "failure", true);
+    .all<Pick<GitHubRunnerJobRecord, "id" | "lease_hash">>();
+  for (const job of expired.results) await finish(env, job, "failure", true, now);
   await env.DB.prepare(
     `UPDATE actions_github_runner_jobs SET status='completed',conclusion='failure',completed_at=?
      WHERE id IN (SELECT j.id FROM actions_github_runner_jobs j JOIN forge_github_connections c ON c.id=j.connection_id
-       JOIN repositories p ON p.id=c.repository_id LEFT JOIN actions_runners r ON r.id=j.runner_id
-       WHERE j.status!='completed' AND ((j.status='running' AND (j.lease_expires_at<=? OR j.started_at+21600000<=? OR r.id IS NULL OR r.revoked_at IS NOT NULL))
-         OR (j.status='queued' AND j.created_at<?) OR c.enabled=0 OR c.runner_enabled=0 OR p.deleted_at IS NOT NULL OR p.archived=1 OR p.actions_enabled=0)
+       JOIN repositories p ON p.id=c.repository_id
+       WHERE j.status!='completed' AND ((j.status='queued' AND j.created_at<?) OR c.enabled=0 OR c.runner_enabled=0 OR p.deleted_at IS NOT NULL OR p.archived=1 OR p.actions_enabled=0)
        ORDER BY j.created_at LIMIT 20)`
   )
-    .bind(now, now, now, now - 86_400_000)
+    .bind(now, now - 86_400_000)
     .run();
+  // A GitHub run that is still active must not monopolize every cleanup pass.
   const jobs = await env.DB.prepare(
-    "SELECT id FROM actions_github_runner_jobs WHERE status='completed' AND cleanup_pending=1 LIMIT 10"
-  ).all<{ id: string }>();
+    `WITH pending AS (
+       SELECT id,lease_hash,completed_at FROM actions_github_runner_jobs
+       WHERE status='completed' AND cleanup_pending=1
+     )
+     SELECT id,lease_hash FROM pending ORDER BY completed_at,id LIMIT 10
+       OFFSET (SELECT 10 * (? % MAX(1,(COUNT(*)+9)/10)) FROM pending)`
+  )
+    .bind(Math.floor(now / 60_000))
+    .all<Pick<GitHubRunnerJobRecord, "id" | "lease_hash">>();
   for (const job of jobs.results) {
     try {
-      await forgeOperation(env, "cleanup", job.id);
+      await forgeOperation(env, "cleanup", job);
     } catch {
       createLogger(env.LOG_LEVEL, { service: "github-runner" }).warn(
         "github-runner:cleanup-pending",

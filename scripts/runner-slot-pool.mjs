@@ -26,15 +26,17 @@ export function createSlotPool({ size, acquireLock }) {
     }
     notify();
     let released = false;
-    return async () => {
-      if (released) return;
-      released = true;
-      try {
-        await release();
-      } finally {
-        fail();
-        notify();
-      }
+    return {
+      async release() {
+        if (released) return;
+        released = true;
+        try {
+          await release();
+        } finally {
+          fail();
+          notify();
+        }
+      },
     };
   };
 

@@ -4,6 +4,7 @@ import {
   RunnerBudgetSchema,
   RunnerCapacitySchema,
   RUNNER_CAPACITY_STALE_MS,
+  RUNNER_CLAIM_CANDIDATE_LIMIT,
   RUNNER_DECLINE_HOLD_MS,
   RUNNER_DISPATCH_FRAME_BYTES,
   RUNNER_DISPATCH_FRAME_LIMIT,
@@ -44,6 +45,9 @@ import {
   readRunnerBudget,
   readRunnerCapacity,
   runnerHasPreferredCache,
+  runnerHasSlot,
+  readRunnerUsage,
+  type RunnerUsage,
   runnerUsageMinutes24h,
   type RunnerCandidate,
 } from "./runner-scheduler";
@@ -70,6 +74,7 @@ const SocketStateSchema = z.object({
   reportedAt: z.number(),
   windowStart: z.number(),
   frames: z.number(),
+  queueOffset: z.number().int().nonnegative().optional(),
 });
 type SocketState = z.infer<typeof SocketStateSchema>;
 
@@ -118,8 +123,8 @@ interface IdleRunner {
   row: RunnerRow;
   capacity: RunnerCapacity;
   budget: RunnerBudget | null;
-  used: number;
-  running: number;
+  usage: RunnerUsage;
+  socket: WebSocket;
 }
 
 export interface RunnerDispatchBinding {
@@ -368,9 +373,14 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
     if (!runner) return this.dispatch();
     if (this.committing.has(runner.id)) await touchRunnerPresence(this.env, runner.id, now);
     else await storeRunnerReport(this.env, runner, frame.capacity, frame.budget ?? null, now);
-    const busy = frame.capacity.busy >= frame.capacity.slots;
+    const busy =
+      Boolean(frame.capacity.vmMemoryBlock) || frame.capacity.busy >= frame.capacity.slots;
     this.updateState(ws, { ready: true, busy, reportedAt: now });
-    const kit = await (this.runnerKit ??= currentRunnerKit(this.env));
+    const kit = await (this.runnerKit ??= currentRunnerKit(this.env).catch(() => {
+      this.runnerKit = undefined;
+      this.logger.warn("runner-dispatch:kit-read-failed");
+      return null;
+    }));
     if (!state.ready)
       this.send(ws, {
         type: "ready",
@@ -391,6 +401,7 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
   }
 
   private async handleAccept(ws: WebSocket, state: SocketState, offerId: string): Promise<void> {
+    if (this.committing.has(state.runnerId)) return;
     const offer = this.findOffer(offerId, state.runnerId);
     if (!offer) {
       this.send(ws, { type: "withdraw", offerId, reason: "unknown-offer" });
@@ -414,9 +425,12 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
     } finally {
       this.committing.delete(offer.runner_id);
     }
+    const active = this.findOffer(offerId, state.runnerId);
     this.ctx.storage.sql.exec("DELETE FROM offers WHERE offer_id=?", offerId);
-    if (outcome.kind === "claimed") await this.deliver(ws, offer, outcome.claim);
-    else {
+    if (outcome.kind === "claimed") {
+      if (!active) this.trySend(ws, { type: "withdraw", offerId, reason: "expired" });
+      await this.deliver(active ? ws : null, offer, outcome.claim);
+    } else {
       this.holdDecline(offer, Date.now());
       this.trySend(ws, {
         type: "withdraw",
@@ -428,8 +442,8 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
   }
 
   // The assignment goes only to the socket that accepted; if it is gone the committed claim is undone.
-  private async deliver(ws: WebSocket, offer: OfferRow, claim: ClaimedJob): Promise<void> {
-    if (this.trySend(ws, { type: "assign", offerId: offer.offer_id, claim })) {
+  private async deliver(ws: WebSocket | null, offer: OfferRow, claim: ClaimedJob): Promise<void> {
+    if (ws && this.trySend(ws, { type: "assign", offerId: offer.offer_id, claim })) {
       this.updateState(ws, { busy: true });
       this.logger.info("runner-dispatch:assigned", {
         runnerId: offer.runner_id,
@@ -614,57 +628,60 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
         .toArray()
         .map((row) => row.runner_id)
     );
-    const ids = new Set<string>();
+    const sockets = new Map<string, WebSocket>();
     for (const socket of this.openSockets()) {
       const state = this.socketState(socket);
       if (
         state?.ready &&
         !state.busy &&
         state.reportedAt >= now - RUNNER_CAPACITY_STALE_MS &&
+        !this.committing.has(state.runnerId) &&
         !offered.has(state.runnerId)
       )
-        ids.add(state.runnerId);
+        sockets.set(state.runnerId, socket);
     }
     // Stable order rotated across passes so a capped pass does not always favour the same runners.
-    const ordered = [...ids].sort();
+    const ordered = [...sockets.keys()].sort();
     const start = ordered.length ? this.rotation % ordered.length : 0;
     const rotated = [...ordered.slice(start), ...ordered.slice(0, start)];
     const idle: IdleRunner[] = [];
-    let inspected = 0;
-    for (const id of rotated) {
-      if (idle.length >= RUNNER_DISPATCH_MAX_RUNNERS) break;
-      inspected += 1;
+    const page = rotated.slice(0, RUNNER_DISPATCH_MAX_RUNNERS);
+    if (!page.length) return idle;
+    const pending = await this.env.DB.prepare(
+      `
+      SELECT 1 FROM actions_runners r WHERE r.id=? AND (
+        EXISTS (SELECT 1 FROM actions_runner_runs j JOIN actions_runs a ON a.id=j.run_id
+          JOIN repositories p ON p.id=a.repository_id WHERE j.status='queued' AND p.namespace_id=r.namespace_id)
+        OR EXISTS (SELECT 1 FROM actions_github_runner_jobs j JOIN forge_github_connections c ON c.id=j.connection_id
+          JOIN repositories p ON p.id=c.repository_id WHERE j.status='queued' AND p.namespace_id=r.namespace_id)
+      )`
+    )
+      .bind(page[0])
+      .first();
+    if (!pending) return idle;
+    const usage = await readRunnerUsage(this.env.DB, page, now);
+    for (const id of page) {
       const row = await this.loadRunner(id);
       if (!row) continue;
       const capacity = readRunnerCapacity(row.capacity_json);
       if (
         !capacity ||
-        capacity.busy >= capacity.slots ||
         (row.held_until !== null && row.held_until > now) ||
         row.capacity_reported_at === null ||
         row.capacity_reported_at < now - RUNNER_CAPACITY_STALE_MS
       )
         continue;
-      const running = await this.env.DB.prepare(
-        `SELECT
-           (SELECT COUNT(*) FROM actions_runner_runs WHERE runner_id=? AND status='running') AS exclusive,
-           (SELECT COUNT(*) FROM actions_github_runner_jobs WHERE runner_id=? AND status='running') AS shared`
-      )
-        .bind(id, id)
-        .first<{ exclusive: number; shared: number }>();
-      const exclusive = running?.exclusive ?? 0;
-      const shared = running?.shared ?? 0;
-      const runningTotal = exclusive + shared;
-      if ((capacity.isolation !== "vm" && exclusive > 0) || runningTotal >= capacity.slots)
-        continue;
+      const current = usage.get(id);
+      if (!current || !runnerHasSlot(capacity, current, "github")) continue;
       idle.push({
         row,
         capacity,
         budget: readRunnerBudget(row.budget_json),
-        used: await runnerUsageMinutes24h(this.env, id, now),
-        running: runningTotal,
+        usage: current,
+        socket: sockets.get(id)!,
       });
     }
+    const inspected = page.length;
     this.rotation = start + inspected;
     if (inspected < rotated.length)
       this.logger.warn("runner-dispatch:runner-limit", {
@@ -675,10 +692,27 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
   }
 
   private async offerJobs(idle: IdleRunner[], now: number): Promise<void> {
-    const candidates = new Map<string, RunnerCandidate>();
-    for (const runner of idle)
-      for (const candidate of await listRunnerCandidates(this.env, runner.row))
-        candidates.set(`${candidate.kind}:${candidate.id}`, candidate);
+    const candidates = new Map<string, { job: RunnerCandidate; runners: IdleRunner[] }>();
+    for (const runner of idle) {
+      const head = await listRunnerCandidates(this.env, runner.row);
+      const offset = this.socketState(runner.socket)?.queueOffset ?? 0;
+      // Keep the oldest jobs in every pass while advancing past a full page of incompatible jobs.
+      const extra =
+        head.length === RUNNER_CLAIM_CANDIDATE_LIMIT
+          ? await listRunnerCandidates(this.env, runner.row, offset || head.length)
+          : [];
+      const next =
+        extra.length === RUNNER_CLAIM_CANDIDATE_LIMIT ? (offset || head.length) + extra.length : 0;
+      if (offset !== next) this.updateState(runner.socket, { queueOffset: next });
+      for (const job of [...head, ...extra]) {
+        const key = `${job.kind}:${job.id}`;
+        const candidate = candidates.get(key);
+        if (candidate) candidate.runners.push(runner);
+        else candidates.set(key, { job, runners: [runner] });
+      }
+    }
+    if (!candidates.size) return;
+    const settings = await readRunnerSettings(this.env.DB, idle[0]!.row.namespace_id);
     const offeredJobs = new Set(
       this.ctx.storage.sql
         .exec<{ job_kind: string; job_id: string }>("SELECT job_kind,job_id FROM offers")
@@ -694,14 +728,21 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
         .toArray()
         .map((row) => `${row.job_kind}:${row.job_id}:${row.runner_id}`)
     );
-    const settings = idle.length
-      ? await readRunnerSettings(this.env.DB, idle[0]!.row.namespace_id)
-      : null;
     const ordered = [...candidates.values()].sort(
-      (a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id)
+      (a, b) => a.job.created_at - b.job.created_at || a.job.id.localeCompare(b.job.id)
     );
-    const taken = new Set<string>();
-    for (const candidate of ordered) {
+    const available = new Set(
+      idle.filter(({ socket }) => {
+        const state = this.socketState(socket);
+        return (
+          socket.readyState === WebSocket.OPEN &&
+          state?.ready &&
+          !state.busy &&
+          state.reportedAt >= Date.now() - RUNNER_CAPACITY_STALE_MS
+        );
+      })
+    );
+    for (const { job: candidate, runners } of ordered) {
       const key = `${candidate.kind}:${candidate.id}`;
       if (offeredJobs.has(key)) continue;
       let best: {
@@ -711,25 +752,25 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
         score: number;
         cache: boolean;
       } | null = null;
-      for (const runner of idle) {
-        if (taken.has(runner.row.id) || declined.has(`${key}:${runner.row.id}`)) continue;
-        if (
-          runner.capacity.isolation !== "vm" &&
-          candidate.kind === "gitedge" &&
-          runner.running > 0
-        )
-          continue;
+      for (const runner of runners) {
+        if (!available.has(runner) || declined.has(`${key}:${runner.row.id}`)) continue;
+        if (!runnerHasSlot(runner.capacity, runner.usage, candidate.kind)) continue;
         const evaluated = evaluateRunnerCandidate(
           runner.row,
           runner.capacity,
           runner.budget,
-          runner.used,
+          runner.usage.minutes,
           candidate
         );
         if (evaluated.reasons.length) continue;
-        const score = scoreRunner(runner.capacity, runner.budget, runner.used, evaluated.claim);
+        const score = scoreRunner(
+          runner.capacity,
+          runner.budget,
+          runner.usage.minutes,
+          evaluated.claim
+        );
         const cache = runnerHasPreferredCache(runner.row, runner.capacity);
-        const rank = settings ? runnerRank(settings, effectiveRunnerType(runner.row)) : 0;
+        const rank = runnerRank(settings, effectiveRunnerType(runner.row));
         if (
           !best ||
           rank < best.rank ||
@@ -739,14 +780,15 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
           best = { runner, labels: evaluated.labels, rank, score, cache };
       }
       if (!best) continue;
-      this.offer(best.runner.row.id, candidate, best.labels, now);
-      taken.add(best.runner.row.id);
+      this.offer(best.runner.row.id, candidate, best.labels);
+      available.delete(best.runner);
+      if (!available.size) break;
     }
   }
 
-  private offer(runnerId: string, candidate: RunnerCandidate, labels: string[], now: number): void {
+  private offer(runnerId: string, candidate: RunnerCandidate, labels: string[]): void {
     const offerId = crypto.randomUUID();
-    const expiresAt = now + RUNNER_OFFER_TIMEOUT_MS;
+    const expiresAt = Date.now() + RUNNER_OFFER_TIMEOUT_MS;
     this.ctx.storage.sql.exec(
       "INSERT INTO offers (offer_id,job_kind,job_id,runner_id,expires_at) VALUES (?,?,?,?,?)",
       offerId,
