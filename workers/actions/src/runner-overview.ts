@@ -733,10 +733,21 @@ export async function handleRunnerHistory(
   };
   const edgeFilter = makeFilter("gitedge", "a.id");
   const githubFilter = makeFilter("github", "j.id");
+  interface HistoryRow {
+    kind: RunnerHistoryItem["kind"];
+    id: string;
+    runner_id: string;
+    repository: string;
+    labels_json: string;
+    created_at: number;
+    started_at: number;
+    completed_at: number | null;
+    conclusion: RunnerHistoryItem["conclusion"];
+  }
   const [edge, github] = await Promise.all([
     env.DB.prepare(
       `SELECT 'gitedge' AS kind,a.id,j.runner_id,n.slug||'/'||p.slug AS repository,j.labels_json,
-      j.started_at,j.completed_at,j.conclusion FROM actions_runner_runs j JOIN actions_runs a ON a.id=j.run_id
+      a.created_at,j.started_at,j.completed_at,j.conclusion FROM actions_runner_runs j JOIN actions_runs a ON a.id=j.run_id
       JOIN repositories p ON p.id=a.repository_id JOIN namespaces n ON n.id=p.namespace_id
       WHERE j.runner_id=? AND j.started_at IS NOT NULL AND ${edgeFilter.sql} AND ((p.system_kind='account_runner' AND n.created_by=?) OR (p.system_kind IS NULL AND (
         EXISTS (SELECT 1 FROM namespace_memberships m WHERE m.namespace_id=p.namespace_id AND m.user_id=? AND m.role='owner') OR
@@ -744,19 +755,10 @@ export async function handleRunnerHistory(
       ORDER BY j.started_at DESC,a.id LIMIT ?`
     )
       .bind(runnerId, ...edgeFilter.args, user.id, user.id, user.id, requested + 1)
-      .all<{
-        kind: "gitedge";
-        id: string;
-        runner_id: string | null;
-        repository: string;
-        labels_json: string;
-        started_at: number | null;
-        completed_at: number | null;
-        conclusion: RunnerHistoryItem["conclusion"];
-      }>(),
+      .all<HistoryRow>(),
     env.DB.prepare(
       `SELECT 'github' AS kind,j.id,j.runner_id,n.slug||'/'||p.slug AS repository,j.labels_json,
-      j.started_at,j.completed_at,j.conclusion FROM actions_github_runner_jobs j JOIN forge_github_connections c ON c.id=j.connection_id
+      j.created_at,j.started_at,j.completed_at,j.conclusion FROM actions_github_runner_jobs j JOIN forge_github_connections c ON c.id=j.connection_id
       JOIN repositories p ON p.id=c.repository_id JOIN namespaces n ON n.id=p.namespace_id
       WHERE j.runner_id=? AND j.started_at IS NOT NULL AND ${githubFilter.sql} AND ((p.system_kind='account_runner' AND n.created_by=?) OR (p.system_kind IS NULL AND (
         EXISTS (SELECT 1 FROM namespace_memberships m WHERE m.namespace_id=p.namespace_id AND m.user_id=? AND m.role='owner') OR
@@ -764,16 +766,7 @@ export async function handleRunnerHistory(
       ORDER BY j.started_at DESC,j.id LIMIT ?`
     )
       .bind(runnerId, ...githubFilter.args, user.id, user.id, user.id, requested + 1)
-      .all<{
-        kind: "github";
-        id: string;
-        runner_id: string | null;
-        repository: string;
-        labels_json: string;
-        started_at: number | null;
-        completed_at: number | null;
-        conclusion: RunnerHistoryItem["conclusion"];
-      }>(),
+      .all<HistoryRow>(),
   ]);
   const items = [...edge.results, ...github.results]
     .map((row): RunnerHistoryItem => ({
@@ -785,10 +778,8 @@ export async function handleRunnerHistory(
       startedAt: row.started_at,
       completedAt: row.completed_at,
       conclusion: row.conclusion,
-      durationMs:
-        row.started_at === null
-          ? null
-          : Math.max(0, (row.completed_at ?? Date.now()) - row.started_at),
+      claimDelayMs: Math.max(0, row.started_at - row.created_at),
+      durationMs: Math.max(0, (row.completed_at ?? Date.now()) - row.started_at),
     }))
     .sort(
       (a, b) =>

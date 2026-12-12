@@ -360,6 +360,7 @@ export interface RunnerHistoryItem {
   startedAt: number | null;
   completedAt: number | null;
   conclusion: RunnerJobConclusion;
+  claimDelayMs: number;
   durationMs: number | null;
 }
 export interface RunnerHistory {

@@ -121,9 +121,11 @@ async function remove(): Promise<void> {
         t("runnerVmMemoryBlock", {
           available: runner.capacity.vmMemoryBlock.availableMiB,
           required: runner.capacity.vmMemoryBlock.requiredMiB,
-          starting: runner.capacity.vmMemoryBlock.startingMiB,
         })
       }}
+      <template v-if="runner.capacity.vmMemoryBlock.startingMiB">
+        {{ t("runnerVmStartingMemory", { starting: runner.capacity.vmMemoryBlock.startingMiB }) }}
+      </template>
     </p>
     <div v-if="selfHosted" class="runner-type-editor">
       <label :for="`runner-type-${runner.id}`">{{ t("runnerType") }}</label>

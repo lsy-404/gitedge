@@ -5,7 +5,7 @@ import type {
   RunnerOverview,
   RunnerOverviewRunner,
 } from "../../../../../packages/contracts/src/runners";
-import { jobKey } from "../../lib/runner-display";
+import { jobKey, runnerElapsed } from "../../lib/runner-display";
 import StatusBadge from "../StatusBadge.vue";
 import RunnerHistoryList from "./RunnerHistoryList.vue";
 
@@ -14,8 +14,16 @@ const { t, d } = useI18n();
 
 const queueAge = computed(() => {
   const oldest = props.overview.queue[0]?.createdAt;
-  return oldest === undefined ? null : Math.max(0, Date.now() - oldest);
+  return oldest === undefined ? null : runnerElapsed(props.overview.generatedAt - oldest);
 });
+
+function blockers(blockedBy: Record<string, string[]>) {
+  const availability = (reasons: string[]) =>
+    reasons.every((reason) => ["busy", "held", "vm-memory", "mem", "load"].includes(reason));
+  return Object.entries(blockedBy).sort(
+    ([, a], [, b]) => Number(availability(b)) - Number(availability(a))
+  );
+}
 
 const counts = computed(() => {
   const count = (...states: RunnerOverviewRunner["state"][]): number =>
@@ -75,7 +83,7 @@ function reasonText(code: string): string {
         >{{ t("runnerQueue") }} <strong>{{ overview.queue.length }}</strong></span
       >
       <span v-if="queueAge !== null"
-        >{{ t("runnerOldestQueue") }} <strong>{{ Math.floor(queueAge / 60_000) }}m</strong></span
+        >{{ t("runnerOldestQueue") }} <strong>{{ queueAge }}</strong></span
       >
     </div>
 
@@ -91,7 +99,7 @@ function reasonText(code: string): string {
           <div>
             <strong>{{ t(jobKey(job.kind)) }} · {{ job.repository }}</strong>
             <div class="row-meta">
-              {{ job.labels.join(", ") }} · {{ d(new Date(job.createdAt), "short") }}
+              {{ job.labels.join(", ") }} · {{ d(new Date(job.createdAt), "long") }}
             </div>
             <div class="runner-claim">
               <strong>{{ t("runnerClaim") }}:</strong>
@@ -122,13 +130,15 @@ function reasonText(code: string): string {
             </div>
             <div v-if="Object.keys(job.blockedBy).length" class="runner-reasons">
               <strong>{{ t("runnerBlockedBy") }}</strong
-              ><span v-for="[id, reasons] in Object.entries(job.blockedBy)" :key="id"
+              ><span v-for="[id, reasons] in blockers(job.blockedBy)" :key="id"
                 >{{ overview.runners.find((runner) => runner.id === id)?.name ?? id }}:
                 {{ reasons.map(reasonText).join(", ") }}</span
               >
             </div>
           </div>
-          <StatusBadge>{{ t(jobKey(job.kind)) }}</StatusBadge>
+          <StatusBadge>{{
+            t("runnerWaited", { time: runnerElapsed(overview.generatedAt - job.createdAt) })
+          }}</StatusBadge>
         </li>
       </ul>
     </section>

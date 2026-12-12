@@ -30,6 +30,13 @@ export function jobKey(kind: RunnerJobKind): string {
   return kind === "github" ? "runnerGitHubJob" : "runnerGitEdgeJob";
 }
 
+export function runnerElapsed(milliseconds: number): string {
+  const total = Math.max(0, Math.floor(milliseconds / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60) % 60;
+  return [hours, minutes, total % 60].map((value) => String(value).padStart(2, "0")).join(":");
+}
+
 export function healthPercent(value: number | null): string {
   return value === null ? "—" : `${Math.round(value * 10) / 10}%`;
 }

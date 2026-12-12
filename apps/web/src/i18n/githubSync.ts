@@ -2,7 +2,8 @@ export const githubSyncMessages = {
   "zh-CN": {
     hostedRunnerRepositoryAccess:
       "GitHub 无法创建应急仓库。如果该私有仓库已存在，请在此 GitHub 连接的仓库访问权限中将其加入。",
-    githubSyncConnectionError: "连接不可用，请检查账户 GitHub 令牌、其权限和仓库可见性后恢复同步。",
+    githubSyncConnectionError:
+      "上次同步连接失败。可先检查默认分支，再核对账户 GitHub 令牌、权限和仓库可见性。",
     auditAction_github_sync_connected: "连接 GitHub 同步",
     auditAction_github_sync_updated: "更新 GitHub 同步",
     githubSyncSection: "GitHub 同步",
@@ -77,7 +78,7 @@ export const githubSyncMessages = {
     hostedRunnerRepositoryAccess:
       "GitHub could not create the emergency repository. If the private emergency repository already exists, include it in this GitHub connection’s repository access.",
     githubSyncConnectionError:
-      "The connection is unavailable. Check the account GitHub token, its permissions and repository visibility, then resume.",
+      "The last sync could not connect. Check the default branch, account GitHub token, permissions and repository visibility.",
     auditAction_github_sync_connected: "Connected GitHub synchronization",
     auditAction_github_sync_updated: "Updated GitHub synchronization",
     githubSyncSection: "GitHub sync",

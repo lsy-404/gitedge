@@ -4,7 +4,7 @@ import { useI18n } from "vue-i18n";
 import { FluentButton } from "@platform-kit/fluent/vue";
 import type { RunnerHistoryItem } from "../../../../../packages/contracts/src/runners";
 import { api } from "../../lib/api";
-import { jobKey } from "../../lib/runner-display";
+import { jobKey, runnerElapsed } from "../../lib/runner-display";
 import StatusBadge from "../StatusBadge.vue";
 
 const props = defineProps<{
@@ -21,6 +21,7 @@ let controller: AbortController | null = null;
 let disposed = false;
 
 function conclusionText(item: RunnerHistoryItem): string {
+  if (item.completedAt !== null && item.conclusion === null) return t("runnerAwaitingConclusion");
   return t(
     `runnerConclusion_${item.conclusion ?? (item.startedAt === null ? "queued" : "running")}`
   );
@@ -53,9 +54,11 @@ async function load(more = false): Promise<void> {
 function toggle(event: Event): void {
   const details = event.currentTarget;
   if (!(details instanceof HTMLDetailsElement)) return;
-  if (details.open && items.value === null) void load();
+  if (details.open) void load();
   if (!details.open) {
     controller?.abort();
+    items.value = null;
+    next.value = null;
     loading.value = false;
   }
 }
@@ -79,8 +82,14 @@ onUnmounted(() => {
           <strong>{{ t(jobKey(item.kind)) }} · {{ item.repository }}</strong>
           <span class="row-meta"
             >{{ item.labels.join(", ") }} ·
-            {{ item.startedAt ? d(new Date(item.startedAt), "short") : "—" }}</span
+            {{ item.startedAt ? d(new Date(item.startedAt), "long") : "—" }}</span
           >
+          <span class="row-meta">
+            {{ t("runnerTimeToClaim", { time: runnerElapsed(item.claimDelayMs) }) }}
+            <template v-if="item.durationMs !== null">
+              · {{ t("runnerRunDuration", { time: runnerElapsed(item.durationMs) }) }}</template
+            >
+          </span>
         </div>
         <StatusBadge
           :tone="
