@@ -60,3 +60,14 @@
     opacity: 0.7;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .fluent-theme {
+    --duration-fast: 0ms;
+    --duration-normal: 0ms;
+  }
+
+  :where(button, .btn):active:not(:disabled) {
+    transform: none;
+  }
+}

@@ -229,7 +229,7 @@ describe("branch protection controls", () => {
     await settle();
     control(mounted.root, '[role="combobox"]').click();
     await settle();
-    Array.from(mounted.root.querySelectorAll<HTMLElement>("[role='option']"))
+    Array.from(document.body.querySelectorAll<HTMLElement>("[role='option']"))
       .find((option) => option.textContent?.trim() === "Tag")
       ?.click();
     await settle();
