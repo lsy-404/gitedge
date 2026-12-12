@@ -369,7 +369,7 @@ export function createGitEdgeMcpServer(api: GitEdgeApi, logger: Logger): McpServ
           .boolean()
           .optional()
           .describe(
-            "Include up to 20 recent run summaries without logs. actionRuns is null when Actions are disabled."
+            "Include the latest 20 run summaries without logs. Self-hosted runs include startedAt and completedAt in Unix milliseconds, null before each event. actionRuns is null when Actions are disabled."
           ),
       },
       annotations: READ_ONLY,

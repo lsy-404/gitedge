@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { FluentButton } from "@platform-kit/fluent/vue";
 import type { ActionRun, ActionRunSummary, ActionWorkflowFile, GitRef } from "../lib/api";
 import { ApiError, api, errorMessage } from "../lib/api";
+import { runnerElapsed } from "../lib/runner-display";
 import {
   ACTION_WORKFLOW_TEMPLATES,
   type ActionWorkflowTemplate,
@@ -119,6 +120,15 @@ function statusTone(
     : run.conclusion === "failure"
       ? "danger"
       : "neutral";
+}
+
+function runnerTiming(run: ActionRunSummary): string {
+  if (run.startedAt == null)
+    return t("runnerWaited", { time: runnerElapsed(Date.now() - run.createdAt) });
+  const claim = t("runnerTimeToClaim", { time: runnerElapsed(run.startedAt - run.createdAt) });
+  const end = run.completedAt ?? (run.status === "running" ? Date.now() : null);
+  if (end == null) return claim;
+  return `${claim} · ${t("runnerRunDuration", { time: runnerElapsed(end - run.startedAt) })}`;
 }
 
 function statusText(run: Pick<ActionRunSummary, "status" | "conclusion">): string {
@@ -539,6 +549,13 @@ onUnmounted(() => clearInterval(pollingTimer));
                 >{{ refLabel(run.ref) }} · {{ run.commitOid.slice(0, 8) }}</span
               >
               <StatusBadge :tone="statusTone(run)">{{ statusText(run) }}</StatusBadge>
+              <span
+                v-if="
+                  run.executor === 'runner' && (run.startedAt != null || run.status === 'queued')
+                "
+                class="actions-run-timing"
+                >{{ runnerTiming(run) }}</span
+              >
             </button>
           </li>
         </ol>
@@ -751,6 +768,13 @@ onUnmounted(() => clearInterval(pollingTimer));
 }
 .actions-run-name {
   font-weight: var(--font-weight-semibold);
+}
+.actions-run-timing {
+  flex-basis: 100%;
+  order: 4;
+  font-size: var(--font-size-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-secondary);
 }
 .actions-run-ref {
   flex-basis: 100%;

@@ -1658,7 +1658,8 @@ async function listRuns(env: ActionsEnv, repositoryId: string): Promise<Response
   const rows = await env.DB.prepare(
     `SELECT a.id, a.executor, a.commit_oid AS commitOid, a.path AS workflowPath,
        a.workflow AS workflowName, a.source_ref AS ref, a.created_by AS createdBy,
-       a.created_at AS createdAt, j.status, j.conclusion
+       a.created_at AS createdAt, j.started_at AS startedAt, j.completed_at AS completedAt,
+       j.status, j.conclusion
      FROM actions_runs a LEFT JOIN actions_runner_runs j ON j.run_id=a.id
      WHERE a.repository_id=? ORDER BY a.created_at DESC, a.id DESC LIMIT ?`
   )

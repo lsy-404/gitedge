@@ -199,6 +199,8 @@ export const ActionRunSummarySchema = z
     ref: z.string(),
     createdBy: z.string(),
     createdAt: z.number(),
+    startedAt: z.number().nullable().optional(),
+    completedAt: z.number().nullable().optional(),
     status: ActionRunStatusSchema,
     conclusion: ActionRunConclusionSchema,
     cacheOutcome: ActionCacheOutcomeSchema,

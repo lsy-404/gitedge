@@ -801,6 +801,8 @@ export async function queueRunnerRun(
     ref: run.ref,
     createdBy: user.id,
     createdAt: now,
+    startedAt: null,
+    completedAt: null,
     status: "queued",
     conclusion: null,
     cacheOutcome: "disabled",
