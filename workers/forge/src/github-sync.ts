@@ -1029,7 +1029,7 @@ export async function drainGithubSync(env: ForgeEnv, connectionId?: string): Pro
 
 export async function purgeGithubSyncJobs(env: ForgeEnv): Promise<void> {
   // Rank the full history once so every ref keeps its latest successful sync across the cutoff.
-  await env.DB.prepare(
+  const result = await env.DB.prepare(
     `DELETE FROM forge_github_jobs
      WHERE id IN (
        SELECT id FROM forge_github_jobs
@@ -1051,4 +1051,9 @@ export async function purgeGithubSyncJobs(env: ForgeEnv): Promise<void> {
   )
     .bind(Date.now() - 30 * 86_400_000)
     .run();
+  createLogger(env.LOG_LEVEL, { service: "github-sync" }).info("github-sync:retention", {
+    durationMs: result.meta.duration,
+    rowsRead: result.meta.rows_read,
+    rowsWritten: result.meta.rows_written,
+  });
 }
