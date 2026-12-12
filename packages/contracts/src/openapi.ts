@@ -1,6 +1,8 @@
 import { MergeCandidateSchema } from "./merge-candidates";
+import { ActionRunSummarySchema } from "./actions";
 import { AccountRunnerStateSchema } from "./account-runner";
 import {
+  GitHubSyncCheckSchema,
   GitHubSyncInputSchema,
   GitHubSyncEnabledSchema,
   GitHubSyncStateSchema,
@@ -91,7 +93,7 @@ import {
 export const OPENAPI_PATH = "/api/openapi.json";
 export const MCP_PATH = "/mcp";
 
-export type ApiService = "gateway" | "auth" | "forge" | "git";
+export type ApiService = "gateway" | "auth" | "forge" | "git" | "actions";
 export type ApiMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface ApiQueryParameter {
@@ -175,6 +177,18 @@ export const API_OPERATIONS: readonly ApiOperation[] = [
     response: dataOf(RepositorySchema),
   },
   {
+    operationId: "listActionRuns",
+    method: "GET",
+    path: "/api/actions/repositories/{repositoryId}/runs",
+    service: "actions",
+    tag: "Actions",
+    summary: "List up to 20 recent run summaries without logs. Requires Actions to be enabled.",
+    scope: "repo:read",
+    anonymous: true,
+    status: 200,
+    response: boundedListOf(ActionRunSummarySchema),
+  },
+  {
     operationId: "getGitHubSync",
     method: "GET",
     path: `${forgeRepository}/github-sync`,
@@ -186,6 +200,19 @@ export const API_OPERATIONS: readonly ApiOperation[] = [
     browserSessionOnly: true,
     status: 200,
     response: dataOf(GitHubSyncStateSchema),
+  },
+  {
+    operationId: "getGitHubSyncCheck",
+    method: "GET",
+    path: `${forgeRepository}/github-sync/check`,
+    service: "forge",
+    tag: "GitHub sync",
+    summary: "Compare the default branch with GitHub without changing refs or queuing transfers.",
+    scope: "admin",
+    anonymous: false,
+    browserSessionOnly: true,
+    status: 200,
+    response: dataOf(GitHubSyncCheckSchema),
   },
   {
     operationId: "connectGitHubSync",

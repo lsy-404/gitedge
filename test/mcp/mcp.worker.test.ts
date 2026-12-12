@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
+import actions from "../../workers/actions/src/index";
 import auth from "../../workers/auth/src/index";
 import forge from "../../workers/forge/src/index";
 import { handleGatewayRequest, type GatewayEnv } from "../../workers/gateway/src/index";
@@ -18,10 +19,11 @@ import {
 } from "../support/stack";
 import { unlimitedRateLimiter } from "../support/rate-limiter";
 
-/** Real Gateway, Auth, Forge and MCP; Git answers with empty data because no tool here reads files. */
+const actionsEnv = { DB: authEnv.DB } as Parameters<typeof actions.fetch>[1];
 const gatewayEnv: GatewayEnv = {
   DB: authEnv.DB,
   AUTH: { fetch: (request) => auth.fetch(request, authEnv) },
+  ACTIONS: { fetch: (request) => actions.fetch(request, actionsEnv) },
   FORGE: { fetch: (request) => forge.fetch(request, forgeEnv) },
   GIT: { fetch: async () => Response.json({ data: [] }) },
   ASSETS: { fetch: async () => new Response("asset") },
@@ -124,6 +126,9 @@ beforeAll(async () => {
   alice = await createPerson("alice-mcp");
   bob = await createPerson("bob-mcp");
   repositoryId = await createRepository(alice, "site", "private");
+  await authEnv.DB.prepare("UPDATE repositories SET actions_enabled=1 WHERE id=?")
+    .bind(repositoryId)
+    .run();
   readToken = await createToken(alice, ["repo:read"]);
   writeToken = await createToken(alice, ["issues:write"]);
   bobToken = await createToken(bob, ["admin"]);

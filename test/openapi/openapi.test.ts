@@ -57,6 +57,7 @@ function routingEnvironment(received: Received[]): GatewayEnv {
         });
       },
     },
+    ACTIONS: record("actions"),
     FORGE: record("forge"),
     GIT: record("git"),
     ASSETS: record("assets"),
@@ -185,7 +186,7 @@ describe("OpenAPI document", () => {
 
   it("documents the scope each service enforces for personal access tokens", () => {
     for (const operation of API_OPERATIONS) {
-      if (operation.service !== "forge" && operation.service !== "git") {
+      if (operation.service === "gateway" || operation.service === "auth") {
         expect(operation.scope, operation.operationId).toBeNull();
         continue;
       }

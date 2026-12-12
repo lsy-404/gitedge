@@ -2,7 +2,9 @@
 export const zhOperationSummaries: Readonly<Record<string, string>> = {
   getAccountRunner: "读取当前账户的私有 Runner 服务仓库。",
   createAccountRunner: "创建当前账户唯一的私有 Runner 服务仓库。",
+  listActionRuns: "列出最近 20 次运行的摘要，不含日志。仓库需已启用 Actions。",
   getGitHubSync: "查看 GitHub 连接和同步状态。",
+  getGitHubSyncCheck: "对比默认分支与 GitHub 的版本，不改动引用或创建同步任务。",
   connectGitHubSync: "连接 GitHub 仓库并创建签名 Webhook。",
   setGitHubSyncEnabled: "暂停或恢复双向同步。",
   setGitHubRunnerEnabled: "启用或停用 GitEdge runner 接收 GitHub 任务。",
@@ -96,6 +98,7 @@ export const zhOperationSummaries: Readonly<Record<string, string>> = {
 };
 
 export const zhTagNames: Readonly<Record<string, string>> = {
+  Actions: "Actions",
   "Account Runner": "账户 Runner",
   "GitHub sync": "GitHub 同步",
   "Site administration": "站点管理",
