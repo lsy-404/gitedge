@@ -482,11 +482,16 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
     const candidate = await loadRunnerCandidate(this.env, runner, offer.job_kind, offer.job_id);
     if (!candidate) return { kind: "skipped" };
     const now = Date.now();
+    const budget = readRunnerBudget(runner.budget_json);
+    const minutes =
+      budget?.dailyMinutes === undefined
+        ? 0
+        : await runnerUsageMinutes24h(this.env, runner.id, now);
     const evaluated = evaluateRunnerCandidate(
       runner,
       readRunnerCapacity(runner.capacity_json),
-      readRunnerBudget(runner.budget_json),
-      await runnerUsageMinutes24h(this.env, runner.id, now),
+      budget,
+      minutes,
       candidate
     );
     if (evaluated.reasons.length) return { kind: "skipped" };

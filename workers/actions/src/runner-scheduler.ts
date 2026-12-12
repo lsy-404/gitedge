@@ -103,18 +103,22 @@ export function readRunnerBudget(json: string | null): RunnerBudget | null {
   return parsedBudget(json);
 }
 
-const usageExpression = (alias: string, now: number, cutoff: number) => `
+const usageExpression = (
+  now: number | string,
+  cutoff: number | string,
+  githubJobs: "recent_github" | "actions_github_runner_jobs"
+) => `
   COALESCE((SELECT SUM(MAX(0, MIN(COALESCE(j.completed_at, ${now}), ${now}) - MAX(j.started_at, ${cutoff})))
-    FROM actions_runner_runs j WHERE j.runner_id=${alias}.id AND j.started_at IS NOT NULL
+    FROM actions_runner_runs j WHERE j.runner_id=r.id AND j.started_at IS NOT NULL
       AND j.status IN ('running','completed') AND COALESCE(j.completed_at, ${now})>${cutoff}), 0) / 60000.0
   + COALESCE((SELECT SUM(MAX(0, MIN(COALESCE(j.completed_at, ${now}), ${now}) - MAX(j.started_at, ${cutoff})))
-    FROM actions_github_runner_jobs j WHERE j.runner_id=${alias}.id AND j.started_at IS NOT NULL
+    FROM ${githubJobs} j WHERE j.runner_id=r.id AND j.started_at IS NOT NULL
       AND j.status IN ('running','completed') AND COALESCE(j.completed_at, ${now})>${cutoff}), 0) / 60000.0
   + COALESCE((SELECT SUM(MAX(0, MIN(json_extract(e.metadata_json,'$.completedAt'), ${now}) - MAX(json_extract(e.metadata_json,'$.startedAt'), ${cutoff})))
-    FROM audit_events e WHERE e.subject_user_id=${alias}.created_by AND e.created_at>${cutoff}
-      AND e.action='actions.runner_demand_requeued' AND e.target_type='runner' AND e.target_id=${alias}.id), 0) / 60000.0
+    FROM audit_events e WHERE e.subject_user_id=r.created_by AND e.created_at>${cutoff}
+      AND e.action='actions.runner_demand_requeued' AND e.target_type='runner' AND e.target_id=r.id), 0) / 60000.0
   + COALESCE((SELECT SUM(MAX(0,MIN(n.completed_at,${now})-MAX(n.started_at,${cutoff})))
-    FROM actions_runner_network_retries n WHERE n.kind='gitedge' AND n.source_runner_id=${alias}.id
+    FROM actions_runner_network_retries n WHERE n.kind='gitedge' AND n.source_runner_id=r.id
       AND n.completed_at>${cutoff}),0) / 60000.0`;
 
 export interface RunnerUsage {
@@ -130,16 +134,22 @@ export async function readRunnerUsage(
   now: number
 ): Promise<Map<string, RunnerUsage>> {
   if (!ids.length) return new Map();
+  // Materialize the shared history once per pass instead of scanning all GitHub jobs for each runner.
   const rows = await db
     .prepare(
-      `
+      `WITH recent_github AS MATERIALIZED (
+      SELECT runner_id,status,started_at,completed_at FROM actions_github_runner_jobs
+      WHERE runner_id IN (SELECT value FROM json_each(?1))
+        AND (status='running' OR (status='completed' AND started_at IS NOT NULL
+          AND (completed_at IS NULL OR completed_at>?3)))
+    )
     SELECT r.id,
       (SELECT COUNT(*) FROM actions_runner_runs j WHERE j.runner_id=r.id AND j.status='running') AS exclusive,
-      (SELECT COUNT(*) FROM actions_github_runner_jobs j WHERE j.runner_id=r.id AND j.status='running') AS shared,
-      ${usageExpression("r", now, now - RUNNER_SAMPLE_RETENTION_MS)} AS minutes
-    FROM actions_runners r WHERE r.id IN (SELECT value FROM json_each(?))`
+      (SELECT COUNT(*) FROM recent_github j WHERE j.runner_id=r.id AND j.status='running') AS shared,
+      ${usageExpression("?2", "?3", "recent_github")} AS minutes
+    FROM actions_runners r WHERE r.id IN (SELECT value FROM json_each(?1))`
     )
-    .bind(JSON.stringify(ids))
+    .bind(JSON.stringify(ids), now, now - RUNNER_SAMPLE_RETENTION_MS)
     .all<RunnerUsage>();
   return new Map(rows.results.map((row) => [row.id, row]));
 }
@@ -357,7 +367,7 @@ export async function claimRunnerCandidate(
   capacityReportedAt: number | null
 ): Promise<boolean> {
   const cutoff = now - RUNNER_SAMPLE_RETENTION_MS;
-  const usage = usageExpression("r", now, cutoff);
+  const usage = usageExpression(now, cutoff, "actions_github_runner_jobs");
   const signingJobGuard = `AND ((?='workflow' AND NOT EXISTS (
       SELECT 1 FROM actions_signing_runs s WHERE s.run_id=actions_runner_runs.run_id
     )) OR (?='signing' AND EXISTS (
