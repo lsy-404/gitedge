@@ -9,6 +9,7 @@ import {
   DEFAULT_SLOT_PRIORITY,
   RunnerBudgetSchema,
   RunnerCapacitySchema,
+  RunnerKitDigestSchema,
   RUNNER_CAPACITY_STALE_MS,
   type JobClaim,
   type RegisteredRunner,
@@ -35,6 +36,7 @@ import { readRunnerDeviceHealth, type DeviceHealthEnv } from "./device-health";
 
 interface RunnerOverviewEnv extends DeviceHealthEnv {
   DB: D1Database;
+  RUNNER_KIT_DIGEST?: string;
 }
 
 interface RunnerDbRow {
@@ -310,7 +312,12 @@ async function accountRunnerSettings(
 ): Promise<
   Pick<
     RunnerOverview,
-    "slotPriority" | "onDemandPriority" | "githubIncludedUsd" | "githubQuota" | "colab"
+    | "slotPriority"
+    | "onDemandPriority"
+    | "githubIncludedUsd"
+    | "githubQuota"
+    | "colab"
+    | "publishedKitDigest"
   >
 > {
   const scope = await accountScope(env.DB, user.id);
@@ -323,6 +330,7 @@ async function accountRunnerSettings(
         colabEnabled: false,
       };
   return {
+    publishedKitDigest: RunnerKitDigestSchema.safeParse(env.RUNNER_KIT_DIGEST).data,
     slotPriority: settings.slotPriority,
     onDemandPriority: settings.onDemandPriority,
     githubIncludedUsd: settings.githubIncludedUsd,
@@ -541,6 +549,11 @@ export async function handleRunnerOverview(
       runners: runnerRows.map((row) => {
         const current = running.get(row.id) ?? null;
         const stat = stats.get(row.id);
+        const visibleMinutes = (stat?.busy_ms ?? 0) / 60_000;
+        const chargedMinutes =
+          row.created_by === user.id && !user.token?.repositoryIds
+            ? usage.get(row.id)?.minutes
+            : undefined;
         const capacity = parseJson(row.capacity_json, (value) => RunnerCapacitySchema.parse(value));
         const budget = parseJson(row.budget_json, (value) => RunnerBudgetSchema.parse(value));
         return {
@@ -554,7 +567,7 @@ export async function handleRunnerOverview(
           capacity,
           capacityReportedAt: row.capacity_reported_at,
           budget,
-          usedMinutes24h: Math.round((stat?.busy_ms ?? 0) / 60_000),
+          usedMinutes24h: Math.round(chargedMinutes ?? visibleMinutes),
           heldUntil: row.held_until,
           consecutiveFailures: row.consecutive_failures,
           current: current
@@ -569,7 +582,7 @@ export async function handleRunnerOverview(
             success: stat?.success ?? 0,
             failure: stat?.failure ?? 0,
             cancelled: stat?.cancelled ?? 0,
-            busyMinutes: Math.round((stat?.busy_ms ?? 0) / 60_000),
+            busyMinutes: Math.round(visibleMinutes),
           },
           samples: samples.get(row.id) ?? [],
           deviceHealth: deviceHealth.byRunner.get(row.id)!,

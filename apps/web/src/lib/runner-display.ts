@@ -30,6 +30,10 @@ export function jobKey(kind: RunnerJobKind): string {
   return kind === "github" ? "runnerGitHubJob" : "runnerGitEdgeJob";
 }
 
+export function runnerKitVersion(digest: string): string {
+  return digest.slice("sha256:".length).slice(0, 12);
+}
+
 export function runnerElapsed(milliseconds: number): string {
   const total = Math.max(0, Math.floor(milliseconds / 1000));
   const hours = Math.floor(total / 3600);

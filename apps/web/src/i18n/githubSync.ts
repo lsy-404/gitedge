@@ -28,7 +28,10 @@ export const githubSyncMessages = {
     githubSyncWebhookPending: "Webhook 尚未就绪",
     githubSyncLastSuccess: "最近成功同步",
     githubSyncNever: "尚无成功同步",
-    githubSyncPendingCount: "排队中",
+    githubSyncPendingCount: "待完成",
+    githubSyncPendingDirections: "GitHub → GitEdge {inbound} · GitEdge → GitHub {outbound}",
+    githubSyncRunnerPaused:
+      "连接已暂停。新 GitHub 自托管作业不会进入 GitEdge 队列。恢复连接也会继续处理双向同步任务。",
     githubSyncConflictCount: "冲突",
     githubSyncFailedCount: "失败",
     githubSyncCheckTitle: "默认分支比对",
@@ -104,7 +107,10 @@ export const githubSyncMessages = {
     githubSyncWebhookPending: "Webhook not ready",
     githubSyncLastSuccess: "Last successful sync",
     githubSyncNever: "No successful sync yet",
-    githubSyncPendingCount: "Queued",
+    githubSyncPendingCount: "Outstanding",
+    githubSyncPendingDirections: "GitHub → GitEdge {inbound} · GitEdge → GitHub {outbound}",
+    githubSyncRunnerPaused:
+      "This connection is paused. New self-hosted GitHub jobs cannot enter the GitEdge queue. Resuming also processes outstanding sync jobs in both directions.",
     githubSyncConflictCount: "Conflicts",
     githubSyncFailedCount: "Failed",
     githubSyncCheckTitle: "Default branch comparison",

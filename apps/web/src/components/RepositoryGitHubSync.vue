@@ -265,7 +265,13 @@ onBeforeUnmount(() => {
             }}
           </small>
           <div class="github-sync-counts">
-            <span>{{ t("githubSyncPendingCount") }}: {{ connection.pending }}</span>
+            <span>{{ t("githubSyncPendingCount") }} · {{ connection.pending }}</span>
+            <span v-if="connection.pending">{{
+              t("githubSyncPendingDirections", {
+                inbound: connection.pending - connection.pendingOutbound,
+                outbound: connection.pendingOutbound,
+              })
+            }}</span>
             <span>{{ t("githubSyncConflictCount") }}: {{ connection.conflicts }}</span>
             <span>{{ t("githubSyncFailedCount") }}: {{ connection.failed }}</span>
           </div>
@@ -277,6 +283,9 @@ onBeforeUnmount(() => {
         >
           {{ t("githubSyncRunnerEnabled") }}
         </FluentCheckbox>
+        <NoticeBar v-if="connection.runnerEnabled && !connection.enabled" intent="warning">
+          {{ t("githubSyncRunnerPaused") }}
+        </NoticeBar>
         <p class="field-hint">{{ t("githubSyncRunnerHint") }}</p>
         <div class="settings-actions">
           <FluentButton type="button" :disabled="busy" @click="toggleEnabled">{{

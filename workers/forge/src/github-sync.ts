@@ -76,10 +76,13 @@ export async function githubSyncState(
   const connection = await githubConnection(env.DB, repositoryId);
   if (!connection) return { connection: null, jobs: [] };
   const stats = await env.DB.prepare(
-    "SELECT SUM(status IN ('pending','running')) AS pending, SUM(status='conflict') AS conflicts, SUM(status='failed') AS failed FROM forge_github_jobs WHERE connection_id=?"
+    `SELECT SUM(status IN ('pending','running')) AS pending,
+       SUM(status IN ('pending','running') AND direction='outbound') AS pending_outbound,
+       SUM(status='conflict') AS conflicts, SUM(status='failed') AS failed
+     FROM forge_github_jobs WHERE connection_id=?`
   )
     .bind(connection.id)
-    .first<{ pending: number; conflicts: number; failed: number }>();
+    .first<{ pending: number; pending_outbound: number; conflicts: number; failed: number }>();
   const jobs = await env.DB.prepare(
     `SELECT id,direction,event,status,error_code,attempts,created_at,completed_at,
        CASE WHEN event IN ('push','ref_conflict') AND json_valid(payload) THEN json_extract(payload,'$.ref') END AS ref
@@ -101,6 +104,7 @@ export async function githubSyncState(
       errorCode: connection.error_code,
       lastSyncedAt: connection.last_synced_at,
       pending: stats?.pending ?? 0,
+      pendingOutbound: stats?.pending_outbound ?? 0,
       conflicts: stats?.conflicts ?? 0,
       failed: stats?.failed ?? 0,
       createdAt: connection.created_at,

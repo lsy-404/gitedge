@@ -26,7 +26,7 @@ export const RUNNER_SAMPLE_RETENTION_MS = 24 * 60 * 60_000;
 export const RUNNER_CLAIM_CANDIDATE_LIMIT = 25;
 export const RUNNER_SAMPLE_CLEANUP_LIMIT = 500;
 
-const RunnerKitDigestSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
+export const RunnerKitDigestSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 
 export const RunnerCapacitySchema = z
   .object({
@@ -340,6 +340,7 @@ export interface RunnerOverviewQueueItem {
 }
 export interface RunnerOverview {
   generatedAt: number;
+  publishedKitDigest?: string;
   slotPriority: RegisteredRunnerType[];
   onDemandPriority: OnDemandRunnerType[];
   githubIncludedUsd: number | null;

@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
+import { RouterLink } from "vue-router";
+import { runnerElapsed } from "../../lib/runner-display";
+import StatusBadge from "../StatusBadge.vue";
 import type { RunnerOverviewGithubConnection } from "../../../../../packages/contracts/src/runners";
 
 defineProps<{ connections: RunnerOverviewGithubConnection[] }>();
@@ -17,24 +20,39 @@ const { t, d } = useI18n();
         class="box-row settings-item"
       >
         <div class="settings-item-copy">
-          <div class="row-title">{{ connection.repository }} · {{ connection.remote }}</div>
+          <div class="row-title">
+            <RouterLink
+              :to="{
+                path: '/' + connection.repository + '/settings',
+                query: { section: 'githubSync' },
+              }"
+              >{{ connection.repository }}</RouterLink
+            >
+            · {{ connection.remote }}
+            <StatusBadge :tone="connection.enabled ? 'success' : 'warning'">{{
+              t(connection.enabled ? "settingsActive" : "runnerConnectionDisabled")
+            }}</StatusBadge>
+          </div>
+          <div v-if="!connection.enabled" class="row-meta">
+            {{ t("runnerConnectionPaused") }}
+          </div>
           <div class="row-meta">
-            {{
-              connection.errorCode
-                ? t("runnerSyncErrorCode", { code: connection.errorCode })
-                : connection.enabled
-                  ? t("settingsActive")
-                  : t("runnerConnectionDisabled")
-            }}
-            · {{ t("runnerFailureCount", { count: connection.failureCount }) }} ·
-            {{ t("runnerQueue") }}: {{ connection.queued }} ·
-            {{ t("runnerPendingCleanup", { count: connection.pendingCleanup }) }}
+            <template v-if="connection.errorCode"
+              >{{ t("runnerSyncErrorCode", { code: connection.errorCode }) }} ·
+            </template>
+            {{ t("runnerFailureCount", { count: connection.failureCount }) }} ·
+            {{ t("runnerQueue") }} · {{ connection.queued }}
+            <template v-if="connection.oldestQueuedAt != null">
+              · {{ t("runnerOldestQueue") }}
+              {{ runnerElapsed(Date.now() - connection.oldestQueuedAt) }}
+            </template>
+            · {{ t("runnerPendingCleanup", { count: connection.pendingCleanup }) }}
           </div>
           <div class="row-meta">
             {{ t("runnerLastSynced") }}:
-            {{ connection.lastSyncedAt ? d(new Date(connection.lastSyncedAt), "short") : "—" }}
+            {{ connection.lastSyncedAt ? d(new Date(connection.lastSyncedAt), "long") : "—" }}
             · {{ t("runnerLastJob") }}:
-            {{ connection.lastJobAt ? d(new Date(connection.lastJobAt), "short") : "—" }}
+            {{ connection.lastJobAt ? d(new Date(connection.lastJobAt), "long") : "—" }}
           </div>
         </div>
       </li>

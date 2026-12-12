@@ -137,7 +137,14 @@ const settings = ref<RepositorySettings | null>(null);
 const draft = ref<RepositoryDraft | null>(null);
 const branches = ref<string[]>([]);
 const branchesLoading = ref(false);
-const activeSection = ref<SettingsSection>("general");
+const activeSection = computed<SettingsSection>(
+  () => sections.find(([key]) => key === route.query.section)?.[0] ?? "general"
+);
+
+function selectSection(section: SettingsSection): void {
+  void router.replace({ query: { ...route.query, section } });
+}
+
 const loading = ref(true);
 const error = ref("");
 const branchesError = ref("");
@@ -369,7 +376,7 @@ watch(() => props.repository.id, load, { immediate: true });
             type="button"
             class="settings-nav-item"
             :aria-current="activeSection === key ? 'page' : undefined"
-            @click="activeSection = key"
+            @click="selectSection(key)"
           >
             {{ sectionName(key) }}
           </button>

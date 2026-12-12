@@ -219,7 +219,7 @@ function sessionStatus(session: AgentSession) {
     ? "expired"
     : session.status;
 }
-watch(() => [route.params.owner, route.params.repo], load, { immediate: true });
+watch([owner, repoName], load, { immediate: true });
 watch(() => [section.value, repository.value?.id], loadSessions);
 watch(
   () => route.fullPath,

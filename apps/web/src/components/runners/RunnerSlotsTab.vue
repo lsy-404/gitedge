@@ -7,7 +7,7 @@ import type {
   RunnerSettings,
 } from "../../../../../packages/contracts/src/runners";
 import { api } from "../../lib/api";
-import { availableSlots, typeKey } from "../../lib/runner-display";
+import { availableSlots, runnerKitVersion, typeKey } from "../../lib/runner-display";
 import RunnerPriorityBox from "./RunnerPriorityBox.vue";
 import RunnerCard from "./RunnerCard.vue";
 
@@ -47,6 +47,12 @@ async function savePriority(order: RegisteredRunnerType[]): Promise<void> {
       <li v-for="group in groups" :key="group.type">
         <span>{{ t(typeKey(group.type)) }}</span>
         <strong>{{ group.available }}</strong>
+      </li>
+      <li v-if="overview.publishedKitDigest">
+        <span>{{ t("runnerPublishedKit") }}</span>
+        <code :title="overview.publishedKitDigest">{{
+          runnerKitVersion(overview.publishedKitDigest)
+        }}</code>
       </li>
     </ul>
 

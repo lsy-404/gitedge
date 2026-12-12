@@ -10,6 +10,7 @@ import {
   healthPercent,
   jobKey,
   loadPath,
+  runnerKitVersion,
   slotCount,
   stateTone,
 } from "../../lib/runner-display";
@@ -34,6 +35,7 @@ const typeError = ref(false);
 const removing = ref(false);
 const removeError = ref(false);
 const slots = computed(() => slotCount(props.runner));
+const kit = computed(() => props.runner.capacity?.kit);
 const selfHosted = computed(
   () => props.runner.type !== "github-hosted" && props.runner.type !== "colab"
 );
@@ -43,7 +45,7 @@ function healthLabel(status: RunnerOverviewRunner["deviceHealth"]["status"]): st
 }
 
 function healthTime(value: number): string {
-  return d(new Date(value), "short");
+  return d(new Date(value), "long");
 }
 
 async function saveLabels(): Promise<void> {
@@ -115,6 +117,25 @@ async function remove(): Promise<void> {
         }}<template v-if="runner.scope.repository">/{{ runner.scope.repository }}</template>
       </div>
     </header>
+
+    <div v-if="selfHosted" class="row-meta">
+      <span v-if="runner.capacityReportedAt">
+        {{ t("runnerCapacityReported") }} · {{ healthTime(runner.capacityReportedAt) }} ·
+      </span>
+      <span v-if="kit">
+        {{ t("runnerReportedKit") }} ·
+        <code :title="kit.digest">{{ runnerKitVersion(kit.digest) }}</code>
+      </span>
+      <span v-else>{{ t("runnerKitUnknown") }}</span>
+      <StatusBadge v-if="kit?.failed" tone="warning">
+        {{
+          t("runnerKitFailure", {
+            version: runnerKitVersion(kit.failed.digest),
+            reason: kit.failed.reason,
+          })
+        }}
+      </StatusBadge>
+    </div>
 
     <p v-if="runner.capacity?.vmMemoryBlock && runner.state !== 'offline'" class="row-meta">
       {{

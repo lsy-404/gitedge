@@ -60,6 +60,7 @@ export const GitHubSyncConnectionSchema = z.object({
   errorCode: z.string().nullable(),
   lastSyncedAt: z.number().nullable(),
   pending: z.number().int(),
+  pendingOutbound: z.number().int(),
   conflicts: z.number().int(),
   failed: z.number().int(),
   createdAt: z.number(),
