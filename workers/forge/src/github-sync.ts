@@ -1,8 +1,13 @@
 import { z } from "zod";
 import {
+  GitBranchSchema,
+  GitOidSchema,
+  GitRefSchema,
+  GitHubSyncCheckSchema,
   GitHubSyncEnabledSchema,
   GitHubSyncEvents,
   GitHubSyncInputSchema,
+  trustedHeaders,
   type GitHubSyncState,
   type TrustedUser,
 } from "../../../packages/contracts/src/index";
@@ -10,13 +15,14 @@ import { auditActor, recordAudit } from "../../../src/worker/common/audit";
 import { randomHex } from "../../../src/worker/common/encoding";
 import { dataResponse, errorResponse, requireRecentAuth } from "../../../src/worker/common/http";
 import { createLogger } from "../../../src/worker/common/logger";
-import { readTextLimited } from "../../../src/worker/common/readText";
+import { readJsonLimited, readTextLimited } from "../../../src/worker/common/readText";
 import { isAccountRunnerRepository, repositoryRole } from "../../../src/worker/common/repositories";
 import { importSealingKey, sealText } from "../../../src/worker/common/secret-box";
 import { parseJson, type ForgeEnv, type RepositoryRow } from "./common";
 import {
   GithubApiError,
   GithubRepositorySchema,
+  type GithubRepository,
   githubRepoPath,
   githubRequest,
 } from "./github-client";
@@ -32,6 +38,7 @@ import {
   type GithubConnectionRow,
   type GithubCredentials,
   type GithubJobRow,
+  type GithubJobSummaryRow,
 } from "./github-sync-store";
 import {
   githubSyncRefs,
@@ -74,10 +81,13 @@ export async function githubSyncState(
     .bind(connection.id)
     .first<{ pending: number; conflicts: number; failed: number }>();
   const jobs = await env.DB.prepare(
-    "SELECT * FROM forge_github_jobs WHERE connection_id=? ORDER BY created_at DESC, id DESC LIMIT 50"
+    `SELECT id,direction,event,status,error_code,attempts,created_at,completed_at,
+       CASE WHEN event IN ('push','ref_conflict') AND json_valid(payload) THEN json_extract(payload,'$.ref') END AS ref
+     FROM forge_github_jobs WHERE connection_id=?
+     ORDER BY status IN ('conflict','failed') DESC,created_at DESC,id DESC LIMIT 51`
   )
     .bind(connection.id)
-    .all<GithubJobRow>();
+    .all<GithubJobSummaryRow>();
   return {
     connection: {
       id: connection.id,
@@ -95,7 +105,8 @@ export async function githubSyncState(
       failed: stats?.failed ?? 0,
       createdAt: connection.created_at,
     },
-    jobs: jobs.results.map(presentGithubJob),
+    jobs: jobs.results.slice(0, 50).map(presentGithubJob),
+    jobsTruncated: jobs.results.length > 50,
   };
 }
 
@@ -276,6 +287,95 @@ async function seedGithubSync(db: D1Database, id: string): Promise<void> {
     await enqueueGithubJob(db, id, "outbound", "bootstrap", { phase: "local", kind });
 }
 
+function acceptsGithubRepository(
+  connection: GithubConnectionRow,
+  remote: GithubRepository,
+  visibility: string
+): boolean {
+  return (
+    remote.id === connection.github_repository_id &&
+    !remote.archived &&
+    (connection.allow_visibility_mismatch === 1 || remote.private === (visibility === "private"))
+  );
+}
+
+async function checkGithubBranch(
+  env: ForgeEnv,
+  request: Request,
+  repository: RepositoryRow,
+  user: TrustedUser
+): Promise<Response> {
+  const connection = await githubConnection(env.DB, repository.id);
+  if (!connection)
+    return errorResponse(404, "not_found", "GitHub synchronization is not configured.");
+  if (!(await eligibleConnection(env, connection)))
+    return errorResponse(
+      409,
+      "github_repository_policy_changed",
+      "Check the repository and connection owner."
+    );
+  try {
+    const branch = GitBranchSchema.parse(repository.default_branch ?? "main");
+    const ref = `refs/heads/${branch}`;
+    const credentials = await githubCredentials(env, connection);
+    const path = githubRepoPath(connection.owner, connection.name);
+    const remote = GithubRepositorySchema.parse(await githubRequest(credentials.token, path));
+    if (!acceptsGithubRepository(connection, remote, repository.visibility))
+      return errorResponse(
+        409,
+        "github_repository_policy_changed",
+        "Check the connected repository and its visibility."
+      );
+    const encoded = branch.split("/").map(encodeURIComponent).join("/");
+    const github = z
+      .object({
+        ref: z.literal(ref),
+        object: z.object({ type: z.literal("commit"), sha: GitOidSchema }),
+      })
+      .parse(await githubRequest(credentials.token, `${path}/git/ref/heads/${encoded}`));
+    const url = new URL(`/repositories/${encodeURIComponent(repository.id)}/refs`, request.url);
+    const response = await env.GIT.fetch(new Request(url, { headers: trustedHeaders(user) }));
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error("local_refs_unavailable");
+    }
+    const refs = z
+      .object({ data: z.array(GitRefSchema) })
+      .parse(await readJsonLimited(response, 2_097_152));
+    const localOid = refs.data.find((entry) => entry.name === ref)?.oid ?? null;
+    const lastSyncedOid = (await githubLastSyncedRef(env.DB, connection.id, ref))?.oid ?? null;
+    const githubOid = github.object.sha;
+    const plan = planGithubRefSync(localOid, githubOid, lastSyncedOid);
+    return dataResponse(
+      GitHubSyncCheckSchema.parse({
+        branch,
+        localOid,
+        githubOid,
+        lastSyncedOid,
+        status: plan.status === "sync" ? plan.direction : plan.status,
+        checkedAt: Date.now(),
+      })
+    );
+  } catch (cause) {
+    const status = cause instanceof GithubApiError ? cause.status : null;
+    createLogger(env.LOG_LEVEL, { service: "github-sync", repoId: repository.id }).warn(
+      "github-sync:check-failed",
+      { status }
+    );
+    if (cause instanceof Error && cause.message === "github_token_missing")
+      return errorResponse(409, "github_token_missing", "Save the account GitHub token first.");
+    if (status === 401)
+      return errorResponse(422, "github_http_401", "GitHub rejected the account token.");
+    if (status === 403 || status === 404 || status === 409)
+      return errorResponse(
+        422,
+        "github_ref_unavailable",
+        "GitHub could not return this branch. Check access and the branch name."
+      );
+    return errorResponse(503, "github_check_failed", "Could not compare branch tips.");
+  }
+}
+
 export async function handleGithubSyncSettings(
   env: ForgeEnv,
   request: Request,
@@ -293,6 +393,7 @@ export async function handleGithubSyncSettings(
   if (
     user.agentSession ||
     user.token ||
+    user.job ||
     (await repositoryRole(env.DB, repository.id, user.id)) !== "admin"
   )
     return errorResponse(
@@ -302,6 +403,8 @@ export async function handleGithubSyncSettings(
     );
   if (request.method === "GET" && parts.length === 3)
     return dataResponse(await githubSyncState(env, repository.id));
+  if (request.method === "GET" && parts.length === 4 && parts[3] === "check")
+    return checkGithubBranch(env, request, repository, user);
   const recent = requireRecentAuth(user);
   if (recent) return recent;
   if (repository.archived === 1)
@@ -782,12 +885,7 @@ export async function drainGithubSync(env: ForgeEnv, connectionId?: string): Pro
       const visibility = await env.DB.prepare("SELECT visibility FROM repositories WHERE id=?")
         .bind(claimed.repository_id)
         .first<{ visibility: string }>();
-      if (
-        remote.id !== claimed.github_repository_id ||
-        remote.archived ||
-        (claimed.allow_visibility_mismatch !== 1 &&
-          remote.private !== (visibility?.visibility === "private"))
-      ) {
+      if (!visibility || !acceptsGithubRepository(claimed, remote, visibility.visibility)) {
         await env.DB.batch([
           env.DB.prepare(
             "UPDATE forge_github_connections SET enabled=0,error_code='github_repository_policy_changed' WHERE id=?"
@@ -930,31 +1028,23 @@ export async function drainGithubSync(env: ForgeEnv, connectionId?: string): Pro
 }
 
 export async function purgeGithubSyncJobs(env: ForgeEnv): Promise<void> {
+  // Rank the full history once so every ref keeps its latest successful sync across the cutoff.
   await env.DB.prepare(
     `DELETE FROM forge_github_jobs
      WHERE id IN (
-       SELECT old.id
-       FROM forge_github_jobs old
-       WHERE old.completed_at<?
-         AND old.status IN ('success','ignored')
-         AND NOT (
-           old.event='push'
-           AND old.status='success'
-           AND json_valid(old.payload)
-           AND NOT EXISTS (
-             SELECT 1
-             FROM forge_github_jobs newer
-             WHERE newer.connection_id=old.connection_id
-               AND newer.event='push'
-               AND newer.status='success'
-               AND json_valid(newer.payload)
-               AND json_extract(newer.payload,'$.ref')=json_extract(old.payload,'$.ref')
-               AND (
-                 newer.completed_at>old.completed_at
-                 OR (newer.completed_at=old.completed_at AND newer.created_at>old.created_at)
-                 OR (newer.completed_at=old.completed_at AND newer.created_at=old.created_at AND newer.id>old.id)
-               )
+       SELECT id FROM forge_github_jobs
+       WHERE completed_at<? AND status IN ('success','ignored')
+         AND id NOT IN (
+           SELECT id FROM (
+             SELECT id, json_extract(payload,'$.ref') AS ref,
+               ROW_NUMBER() OVER (
+                 PARTITION BY connection_id, json_extract(payload,'$.ref')
+                 ORDER BY completed_at DESC,created_at DESC,id DESC
+               ) AS position
+             FROM forge_github_jobs
+             WHERE event='push' AND status='success' AND json_valid(payload)
            )
+           WHERE position=1 OR ref IS NULL
          )
        LIMIT 200
      )`

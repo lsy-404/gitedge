@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { GitRefNameSchema } from "../../../packages/contracts/src/forge";
 import type { GitHubSyncJob, GitHubSyncStatus } from "../../../packages/contracts/src/github-sync";
 import { importSealingKey, openText } from "../../../src/worker/common/secret-box";
 import type { ForgeEnv } from "./common";
@@ -100,8 +101,13 @@ export async function githubWebhookSecret(
   if (!key) throw new Error("github_encryption_unavailable");
   return openText(key, { ciphertext: row.secret_ciphertext, iv: row.secret_iv });
 }
-export function presentGithubJob(row: GithubJobRow): GitHubSyncJob {
+export type GithubJobSummaryRow = Omit<GithubJobRow, "connection_id" | "payload" | "lease"> & {
+  ref: string | null;
+};
+export function presentGithubJob(row: GithubJobSummaryRow): GitHubSyncJob {
+  const ref = GitRefNameSchema.safeParse(row.ref);
   return {
+    ...(ref.success ? { ref: ref.data } : {}),
     id: row.id,
     direction: row.direction,
     event: row.event,

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { GitOidSchema, GitRefNameSchema } from "./forge";
+import { GitBranchSchema, GitOidSchema, GitRefNameSchema } from "./forge";
 
 export const GitHubSyncEvents = [
   "push",
@@ -40,6 +40,7 @@ export const GitHubSyncJobSchema = z.object({
   id: z.string(),
   direction: z.enum(["inbound", "outbound"]),
   event: z.string(),
+  ref: GitRefNameSchema.optional(),
   status: GitHubSyncStatusSchema,
   errorCode: z.string().nullable(),
   attempts: z.number().int().nonnegative(),
@@ -67,8 +68,19 @@ export type GitHubSyncConnection = z.infer<typeof GitHubSyncConnectionSchema>;
 export const GitHubSyncStateSchema = z.object({
   connection: GitHubSyncConnectionSchema.nullable(),
   jobs: z.array(GitHubSyncJobSchema).max(50),
+  jobsTruncated: z.boolean().optional(),
 });
 export type GitHubSyncState = z.infer<typeof GitHubSyncStateSchema>;
+
+export const GitHubSyncCheckSchema = z.object({
+  branch: GitBranchSchema,
+  localOid: GitOidSchema.nullable(),
+  githubOid: GitOidSchema,
+  lastSyncedOid: GitOidSchema.nullable(),
+  status: z.enum(["unchanged", "inbound", "outbound", "conflict"]),
+  checkedAt: z.number(),
+});
+export type GitHubSyncCheck = z.infer<typeof GitHubSyncCheckSchema>;
 
 export const GitHubSyncTransferSchema = z
   .object({

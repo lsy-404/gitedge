@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { FluentButton, FluentCheckbox, FluentField } from "@platform-kit/fluent/vue";
 import type {
+  GitHubSyncCheck,
   GitHubSyncJob,
   GitHubSyncState,
 } from "../../../../packages/contracts/src/github-sync";
@@ -23,15 +24,26 @@ const loadError = ref("");
 const actionError = ref("");
 const notice = ref("");
 const busy = ref(false);
+const checking = ref(false);
+const checkResult = ref<GitHubSyncCheck | null>(null);
+const checkError = ref("");
 const owner = ref("");
 const repository = ref("");
 const allowVisibilityMismatch = ref(false);
 let version = 0;
+let checkVersion = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
 let requestInFlight = false;
 
 const connection = computed(() => state.value?.connection ?? null);
-const latestJobs = computed(() => (state.value?.jobs ?? []).slice(0, 10));
+const expandJobs = ref(false);
+const latestJobs = computed(() => state.value?.jobs.slice(0, expandJobs.value ? 50 : 10) ?? []);
+const checkStatusKeys: Record<GitHubSyncCheck["status"], string> = {
+  unchanged: "githubSyncCheckStatus_unchanged",
+  inbound: "githubSyncCheckStatus_inbound",
+  outbound: "githubSyncCheckStatus_outbound",
+  conflict: "githubSyncCheckStatus_conflict",
+};
 const jobStatusKeys: Record<GitHubSyncJob["status"], string> = {
   pending: "githubSyncStatus_pending",
   running: "githubSyncStatus_running",
@@ -44,6 +56,13 @@ const canConfigure = computed(
   () => props.canManage && owner.value.trim() !== "" && repository.value.trim() !== ""
 );
 
+function resetCheck(): void {
+  checkVersion += 1;
+  checking.value = false;
+  checkResult.value = null;
+  checkError.value = "";
+}
+
 async function load(): Promise<void> {
   const currentVersion = version;
   requestInFlight = true;
@@ -51,6 +70,7 @@ async function load(): Promise<void> {
   try {
     const result = await api.githubSyncState(props.repositoryId);
     if (currentVersion === version) {
+      if (state.value?.connection?.id !== result.connection?.id) resetCheck();
       state.value = result;
       owner.value ||= result.connection?.owner ?? "";
       repository.value ||= result.connection?.repository ?? "";
@@ -68,13 +88,15 @@ async function load(): Promise<void> {
 function scheduleRefresh(): void {
   if (timer) clearInterval(timer);
   timer = setInterval(() => {
-    if (connection.value && !requestInFlight && !busy.value) void load();
+    if (connection.value?.enabled && !document.hidden && !requestInFlight && !busy.value)
+      void load();
   }, 5000);
 }
 
 async function save(): Promise<void> {
   if (!canConfigure.value || busy.value) return;
   const currentVersion = version;
+  resetCheck();
   busy.value = true;
   actionError.value = "";
   notice.value = "";
@@ -104,6 +126,7 @@ async function save(): Promise<void> {
 async function updateState(action: () => Promise<GitHubSyncState>): Promise<void> {
   if (busy.value) return;
   const currentVersion = version;
+  resetCheck();
   busy.value = true;
   actionError.value = "";
   notice.value = "";
@@ -122,7 +145,34 @@ async function updateState(action: () => Promise<GitHubSyncState>): Promise<void
 }
 
 function retry(job: GitHubSyncJob): void {
+  if (!connection.value?.enabled) return;
   void updateState(() => api.retryGitHubSyncJob(props.repositoryId, job.id));
+}
+
+async function checkDefaultBranch(): Promise<void> {
+  if (!props.canManage || !connection.value || checking.value) return;
+  const currentVersion = version;
+  const currentCheck = ++checkVersion;
+  checking.value = true;
+  checkError.value = "";
+  checkResult.value = null;
+  try {
+    const result = await api.checkGitHubSync(props.repositoryId);
+    if (currentVersion === version && currentCheck === checkVersion) checkResult.value = result;
+  } catch (cause) {
+    if (currentVersion !== version || currentCheck !== checkVersion) return;
+    const keys: Record<string, string> = {
+      github_token_missing: "githubSyncTokenMissing",
+      github_http_401: "githubSyncCheckUnauthorized",
+      github_ref_unavailable: "githubSyncCheckRefUnavailable",
+      github_repository_policy_changed: "githubSyncCheckPolicyChanged",
+      github_check_failed: "githubSyncCheckFailed",
+    };
+    const key = cause instanceof ApiError && cause.code ? keys[cause.code] : undefined;
+    checkError.value = key ? t(key) : errorMessage(cause, t, {}, "githubSyncCheckFailed");
+  } finally {
+    if (currentVersion === version && currentCheck === checkVersion) checking.value = false;
+  }
 }
 
 function toggleEnabled(): void {
@@ -148,12 +198,15 @@ watch(
   () => [props.repositoryId, props.canManage] as const,
   ([, canManage]) => {
     version += 1;
+    resetCheck();
+    expandJobs.value = false;
     state.value = null;
     loadError.value = "";
     actionError.value = "";
     notice.value = "";
     reauth.pending.value = null;
     busy.value = false;
+    requestInFlight = false;
     owner.value = "";
     repository.value = "";
     loading.value = canManage;
@@ -188,9 +241,9 @@ onBeforeUnmount(() => {
     />
     <template v-else>
       <div v-if="connection" class="github-sync-connection box-row">
-        <NoticeBar v-if="connection.errorCode" intent="error">{{
-          t("githubSyncConnectionError")
-        }}</NoticeBar>
+        <NoticeBar v-if="connection.errorCode" intent="error"
+          >{{ t("githubSyncConnectionError") }} ({{ connection.errorCode }})</NoticeBar
+        >
         <div class="github-sync-summary">
           <div class="row-title">
             <a :href="connection.githubUrl" target="_blank" rel="noreferrer">
@@ -231,9 +284,11 @@ onBeforeUnmount(() => {
           }}</FluentButton>
           <FluentButton
             type="button"
-            :disabled="busy"
+            :disabled="busy || !connection.enabled"
             :busy="busy"
-            @click="updateState(() => api.reconcileGitHubSync(props.repositoryId))"
+            @click="
+              connection.enabled && updateState(() => api.reconcileGitHubSync(props.repositoryId))
+            "
             >{{ t("githubSyncReconcile") }}</FluentButton
           >
           <ConfirmButton
@@ -246,10 +301,59 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
+      <section v-if="connection" class="box-row github-sync-summary">
+        <strong>{{ t("githubSyncCheckTitle") }}</strong>
+        <p class="field-hint">{{ t("githubSyncCheckHint") }}</p>
+        <FluentButton
+          type="button"
+          :disabled="checking || busy"
+          :busy="checking"
+          @click="checkDefaultBranch"
+        >
+          {{ t("githubSyncCheckButton") }}
+        </FluentButton>
+        <NoticeBar v-if="checkError" intent="error">{{ checkError }}</NoticeBar>
+        <template v-if="checkResult">
+          <strong>{{ t(checkStatusKeys[checkResult.status]) }}</strong>
+          <span
+            >{{ t("githubSyncCheckBranch") }} <code>{{ checkResult.branch }}</code></span
+          >
+          <span
+            >GitEdge
+            <code :title="checkResult.localOid ?? undefined">{{
+              checkResult.localOid?.slice(0, 7) ?? t("githubSyncCheckAbsent")
+            }}</code></span
+          >
+          <span
+            >GitHub
+            <code :title="checkResult.githubOid">{{
+              checkResult.githubOid.slice(0, 7)
+            }}</code></span
+          >
+          <small>{{ t("githubSyncCheckedAt") }} {{ d(checkResult.checkedAt, "long") }}</small>
+        </template>
+      </section>
+
       <section v-if="connection" class="github-sync-jobs" :aria-label="t('githubSyncJobs')">
         <header class="box-header">
           <h4>{{ t("githubSyncJobs") }}</h4>
+          <FluentButton
+            v-if="state && state.jobs.length > 10"
+            size="small"
+            type="button"
+            :aria-expanded="expandJobs"
+            @click="expandJobs = !expandJobs"
+          >
+            {{
+              expandJobs
+                ? t("githubSyncCollapse")
+                : t("githubSyncExpand", { count: state.jobs.length })
+            }}
+          </FluentButton>
         </header>
+        <p v-if="expandJobs && state?.jobsTruncated" class="box-row field-hint">
+          {{ t("githubSyncJobsTruncated") }}
+        </p>
         <p v-if="!latestJobs.length" class="box-row muted">{{ t("githubSyncNoJobs") }}</p>
         <ul v-else class="settings-list">
           <li v-for="job in latestJobs" :key="job.id" class="box-row github-sync-job">
@@ -268,6 +372,7 @@ onBeforeUnmount(() => {
                 }}
               </div>
               <small>
+                <template v-if="job.ref">{{ job.ref }} · </template>
                 {{ d(job.createdAt, "long") }} ·
                 {{ t("githubSyncAttempts", { count: job.attempts }) }}
                 <template v-if="job.errorCode"> · {{ job.errorCode }}</template>
@@ -277,7 +382,7 @@ onBeforeUnmount(() => {
               v-if="job.status === 'conflict' || job.status === 'failed'"
               size="small"
               type="button"
-              :disabled="busy"
+              :disabled="busy || !connection.enabled"
               @click="retry(job)"
               >{{ t("githubSyncRetry") }}</FluentButton
             >

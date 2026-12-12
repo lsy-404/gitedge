@@ -71,6 +71,7 @@ import type { DeployPlan } from "../../../../packages/contracts/src/deploy";
 import type {
   GitHubSyncInput,
   GitHubSyncState,
+  GitHubSyncCheck,
 } from "../../../../packages/contracts/src/github-sync";
 import type {
   ColabAccount,
@@ -1945,6 +1946,8 @@ export const api = {
     request<RepositoryWebhook[]>(repositoryPath(repositoryId, "webhooks")),
   githubSyncState: (repositoryId: string) =>
     request<GitHubSyncState>(repositoryPath(repositoryId, "github-sync")),
+  checkGitHubSync: (repositoryId: string) =>
+    request<GitHubSyncCheck>(repositoryPath(repositoryId, "github-sync/check")),
   saveGitHubSync: (repositoryId: string, payload: GitHubSyncInput) =>
     request<GitHubSyncState>(repositoryPath(repositoryId, "github-sync"), {
       method: "PUT",
