@@ -893,22 +893,32 @@ async function listWorkflows(
       repo.actions_runner_enabled === 1
     );
     const workflows: ActionWorkflowFile[] = [];
-    for (const file of workflowFiles(snapshot.files)) {
-      const source = snapshotFile(snapshot, file.path);
-      if (source === null) {
-        workflows.push({
-          path: file.path,
-          name: file.path.split("/").pop() ?? file.path,
-          triggers: [],
-          jobs: [],
-          supported: false,
-          unsupportedReason: "Workflow file is not valid UTF-8.",
-        });
-        continue;
-      }
+    const primary = workflowFiles(snapshot.files);
+    // Native files take precedence for automatic events, while explicit runner dispatch selects a path.
+    const extraRunners =
+      repo.actions_runner_enabled === 1 && primary[0]?.path.startsWith(".gitedge/")
+        ? snapshot.files.filter(
+            (file) => file.path.startsWith(".github/") && isActionWorkflowPath(file.path)
+          )
+        : [];
+    for (const file of [...primary, ...extraRunners]) {
+      const manualOnly = extraRunners.length > 0 && file.path.startsWith(".github/");
       try {
+        const source = snapshotFile(snapshot, file.path);
+        if (source === null) throw new WorkflowValidationError("Workflow file is not valid UTF-8.");
         const workflow = parseRepositoryWorkflow(repo, file.path, source);
-        if (workflow.executor !== "runner" && !builtinRunnerLimits(env, repo).builtinRunnerEnabled)
+        if (manualOnly) {
+          if (workflow.triggers.includes("workflow_dispatch"))
+            workflows.push({
+              ...workflow,
+              triggers: ["workflow_dispatch"],
+              schedules: [],
+              supported: true,
+            });
+        } else if (
+          workflow.executor !== "runner" &&
+          !builtinRunnerLimits(env, repo).builtinRunnerEnabled
+        )
           workflows.push({
             ...workflow,
             supported: false,
@@ -917,6 +927,7 @@ async function listWorkflows(
           });
         else workflows.push({ ...workflow, supported: true });
       } catch (cause) {
+        if (manualOnly) continue;
         const unsupportedReason =
           cause instanceof WorkflowValidationError ? cause.message : "Workflow file is invalid.";
         workflows.push({

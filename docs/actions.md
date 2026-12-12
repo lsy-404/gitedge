@@ -206,7 +206,7 @@ Unknown operations and unsupported fields return HTTP 501 with `code: unsupporte
 
 ## Container workflows
 
-GitEdge runs a deliberately small workflow language in a per-run Cloudflare Container. Workflows can use `.gitedge/workflows/*.yml` for GitEdge-native files or `.github/workflows/*.yml` for the supported GitHub syntax subset. If a commit contains any native files, GitEdge selects that directory and ignores `.github/workflows` for the same commit.
+GitEdge runs a deliberately small workflow language in a per-run Cloudflare Container. Workflows can use `.gitedge/workflows/*.yml` for GitEdge-native files or `.github/workflows/*.yml` for the supported GitHub syntax subset. When a commit contains native files, automatic events use only that directory. If registered runners are enabled, the Actions page also lists valid self-hosted workflows from `.github/workflows` that explicitly declare `workflow_dispatch`. These entries are manual only. Starting one still requires write access and the selected commit must match the current ref.
 
 The parser accepts `name`, `on`, `jobs`, a top-level `cache`, job `name`, `steps`, job `artifacts`, and step `name`, `run`, `shell`, `working-directory`, and literal `env`. Supported triggers are `push`, `workflow_dispatch`, `pull_request`, and `merge_group`. `push` and `pull_request` accept `branches` and `branches-ignore` filters. It does not implement arbitrary GitHub Actions, `uses`, `${{ }}` expressions, conditions, matrices, dependent jobs, composite actions, secrets contexts, or the wider GitHub workflow schema. Unsupported syntax appears with an explanation and the run is refused.
 
