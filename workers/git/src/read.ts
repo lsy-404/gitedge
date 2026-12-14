@@ -10,6 +10,7 @@ import type {
   GitTreeEntry,
 } from "../../../packages/contracts/src/index";
 import { gitHttpClient } from "./http";
+import { cachedReadToken } from "./read-token";
 import type { AgentSession } from "../../../packages/contracts/src/index";
 
 export function commitResponse(commit: ArtifactsCommitMetadata): GitCommit {
@@ -21,33 +22,25 @@ export function commitResponse(commit: ArtifactsCommitMetadata): GitCommit {
     author: { ...commit.author, timestamp: commit.authoredAt },
   };
 }
-type RefReader = Pick<ArtifactsRepo, "info" | "createToken" | "revokeToken">;
+type RefReader = Pick<ArtifactsRepo, "info" | "createToken">;
 
 export async function listArtifactRefs(repo: RefReader, level?: string): Promise<GitRef[]> {
   const info = await repo.info();
-  const token = await repo.createToken("read", 60);
+  const token = await cachedReadToken(repo, info.name);
   const logger = createLogger(level, { service: "git-read", repoId: info.name });
-  try {
-    const refs = await git.listServerRefs({
-      http: gitHttpClient(info.remote, 1_000_000),
-      url: info.remote,
-      headers: { Authorization: `Bearer ${token.plaintext}` },
-      protocolVersion: 2,
-      peelTags: true,
-    });
-    logger.debug("artifacts:refs-read", { count: refs.length });
-    return refs.map((ref) => ({
-      name: ref.ref,
-      oid: ref.oid,
-      ...(ref.peeled ? { peeledOid: ref.peeled } : {}),
-    }));
-  } finally {
-    try {
-      await repo.revokeToken(token.id);
-    } catch {
-      logger.warn("artifacts:read-token-revoke-failed", {});
-    }
-  }
+  const refs = await git.listServerRefs({
+    http: gitHttpClient(info.remote, 1_000_000),
+    url: info.remote,
+    headers: { Authorization: `Bearer ${token.plaintext}` },
+    protocolVersion: 2,
+    peelTags: true,
+  });
+  logger.debug("artifacts:refs-read", { count: refs.length });
+  return refs.map((ref) => ({
+    name: ref.ref,
+    oid: ref.oid,
+    ...(ref.peeled ? { peeledOid: ref.peeled } : {}),
+  }));
 }
 async function logReference(repo: RefReader, ref: string): Promise<string | null> {
   if (!ref.startsWith("refs/")) return ref;

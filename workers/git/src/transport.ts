@@ -1,3 +1,4 @@
+import { cachedReadToken } from "./read-token";
 import { acquireRefWrites, holdRefWrites } from "../../../src/worker/common/ref-writes";
 import { repositoryNotFound } from "../../../src/worker/common/repository-response";
 import { recordGitWrite, reportPushEvent } from "./events";
@@ -171,7 +172,9 @@ export async function proxyGitTransport(
   try {
     using repo = await env.ARTIFACTS.get(artifactName);
     const info = await repo.info();
-    const token = await repo.createToken(write ? "write" : "read", 60);
+    const token = write
+      ? await repo.createToken("write", 60)
+      : await cachedReadToken(repo, info.name);
     const target = new URL(`${info.remote}/${match[3]}`);
     target.search = url.search;
     const headers = new Headers();
@@ -259,10 +262,12 @@ export async function proxyGitTransport(
       streamOwnsLease = Boolean(writeLease && guardedBody);
       return new Response(guardedBody, { status: response.status, headers: responseHeaders });
     } finally {
-      try {
-        await repo.revokeToken(token.id);
-      } catch {
-        logger.warn("artifacts:transport-token-revoke-failed", {});
+      if (write) {
+        try {
+          await repo.revokeToken(token.id);
+        } catch {
+          logger.warn("artifacts:transport-token-revoke-failed", {});
+        }
       }
     }
   } finally {

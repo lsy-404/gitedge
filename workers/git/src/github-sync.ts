@@ -23,6 +23,7 @@ import type { GitEnv } from "./access";
 import { gitHttpClient } from "./http";
 import { ZERO_OID, revokeWriteToken } from "./write";
 import { refContainsCommit } from "./read";
+import { cachedReadToken } from "./read-token";
 import { GitBranchSchema, GitOidSchema } from "../../../packages/contracts/src/forge";
 import { sha256Hex, type PushEventInput } from "../../../packages/contracts/src/index";
 import { recordGitWrite } from "./events";
@@ -220,23 +221,16 @@ export async function handleGithubGitSync(request: Request, env: GitEnv): Promis
       }>();
     if (!transfer || transfer.reported_at !== null) return dataResponse({ reported: false });
     using artifact = await env.ARTIFACTS.get(transfer.artifact_name);
-    const readToken = await artifact.createToken("read", 60);
-    const reportLogger = createLogger(env.LOG_LEVEL, {
-      service: "github-git-sync",
-      repoId: transfer.repository_id,
-    });
-    try {
-      if (
-        (await exactRef(
-          (await artifact.info()).remote,
-          { Authorization: `Bearer ${readToken.plaintext}` },
-          parsed.data.ref
-        )) !== transfer.after_oid
-      )
-        return dataResponse({ reported: false });
-    } finally {
-      await revokeWriteToken(artifact, readToken.id, reportLogger);
-    }
+    const artifactInfo = await artifact.info();
+    const readToken = await cachedReadToken(artifact, artifactInfo.name);
+    if (
+      (await exactRef(
+        artifactInfo.remote,
+        { Authorization: `Bearer ${readToken.plaintext}` },
+        parsed.data.ref
+      )) !== transfer.after_oid
+    )
+      return dataResponse({ reported: false });
     const hash = await sha256Hex(
       `${parsed.data.jobId}:${transfer.artifact_name}:${parsed.data.ref}:${transfer.after_oid}`
     );
@@ -318,32 +312,24 @@ export async function handleGithubGitSync(request: Request, env: GitEnv): Promis
     const row = await authorizedSync(env, parsed.data);
     if (!row) return errorResponse(403, "sync_ineligible", "Synchronization is not authorized.");
     using repo = await env.ARTIFACTS.get(row.artifact_name);
-    const token = await repo.createToken("read", 60);
-    const logger = createLogger(env.LOG_LEVEL, {
-      service: "github-git-sync",
-      repoId: row.repository_id,
+    const info = await repo.info();
+    const token = await cachedReadToken(repo, info.name);
+    const local = (
+      await advertised(info.remote, { Authorization: `Bearer ${token.plaintext}` })
+    ).filter((r) => /^refs\/(heads|tags)\//.test(r.ref) && !r.ref.endsWith("^{}"));
+    const remote = (
+      await advertised(githubRemote(row), githubAuthorization(parsed.data.token))
+    ).filter((r) => /^refs\/(heads|tags)\//.test(r.ref) && !r.ref.endsWith("^{}"));
+    if (local.length > 1000 || remote.length > 1000)
+      return errorResponse(
+        413,
+        "sync_ref_limit",
+        "Synchronization supports at most 1,000 branches and tags on each side."
+      );
+    return dataResponse({
+      local: local.map((r) => ({ ref: r.ref, oid: r.oid })),
+      remote: remote.map((r) => ({ ref: r.ref, oid: r.oid })),
     });
-    try {
-      const info = await repo.info();
-      const local = (
-        await advertised(info.remote, { Authorization: `Bearer ${token.plaintext}` })
-      ).filter((r) => /^refs\/(heads|tags)\//.test(r.ref) && !r.ref.endsWith("^{}"));
-      const remote = (
-        await advertised(githubRemote(row), githubAuthorization(parsed.data.token))
-      ).filter((r) => /^refs\/(heads|tags)\//.test(r.ref) && !r.ref.endsWith("^{}"));
-      if (local.length > 1000 || remote.length > 1000)
-        return errorResponse(
-          413,
-          "sync_ref_limit",
-          "Synchronization supports at most 1,000 branches and tags on each side."
-        );
-      return dataResponse({
-        local: local.map((r) => ({ ref: r.ref, oid: r.oid })),
-        remote: remote.map((r) => ({ ref: r.ref, oid: r.oid })),
-      });
-    } finally {
-      await revokeWriteToken(repo, token.id, logger);
-    }
   }
   const parsed = GitHubSyncTransferSchema.safeParse(raw);
   if (!parsed.success) return errorResponse(400, "bad_request", "Invalid synchronization request.");

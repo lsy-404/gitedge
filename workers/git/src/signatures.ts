@@ -6,6 +6,7 @@ import { verifyDetachedSignature } from "../../../src/worker/common/signatures";
 import { verifySshSignature } from "../../../src/worker/common/ssh-signatures";
 import { createLogger } from "../../../src/worker/common/logger";
 import { gitHttpClient } from "./http";
+import { cachedReadToken } from "./read-token";
 
 export type SignedObjectKind = "commit" | "tag";
 
@@ -221,34 +222,26 @@ export async function readObjectSignature(
   level?: string
 ): Promise<GitSignature> {
   const info = await repo.info();
-  const token = await repo.createToken("read", 60);
+  const token = await cachedReadToken(repo, info.name);
   const fs = createFsFromVolume(new Volume());
   const logger = createLogger(level, { service: "git-signature", repoId: info.id });
-  try {
-    await git.init({ fs, dir: "/signature", defaultBranch: "main" });
-    await git.addRemote({ fs, dir: "/signature", remote: "origin", url: info.remote });
-    await git.fetch({
-      fs,
-      dir: "/signature",
-      http: gitHttpClient(info.remote, 12 * 1024 * 1024),
-      url: info.remote,
-      ref: oid,
-      depth: 1,
-      singleBranch: true,
-      tags: false,
-      headers: { Authorization: `Bearer ${token.plaintext}` },
-    });
-    const object = await git.readObject({ fs, dir: "/signature", oid, format: "content" });
-    if (object.type !== kind || !(object.object instanceof Uint8Array))
-      throw new Error(`Object ${oid} is not a ${kind}.`);
-    const result = await verifyObjectSignature(db, kind, object.object);
-    logger.info("signature:verified", { kind, oid, status: result.status, format: result.format });
-    return result;
-  } finally {
-    try {
-      await repo.revokeToken(token.id);
-    } catch {
-      logger.warn("signature:read-token-revoke-failed", { oid });
-    }
-  }
+  await git.init({ fs, dir: "/signature", defaultBranch: "main" });
+  await git.addRemote({ fs, dir: "/signature", remote: "origin", url: info.remote });
+  await git.fetch({
+    fs,
+    dir: "/signature",
+    http: gitHttpClient(info.remote, 12 * 1024 * 1024),
+    url: info.remote,
+    ref: oid,
+    depth: 1,
+    singleBranch: true,
+    tags: false,
+    headers: { Authorization: `Bearer ${token.plaintext}` },
+  });
+  const object = await git.readObject({ fs, dir: "/signature", oid, format: "content" });
+  if (object.type !== kind || !(object.object instanceof Uint8Array))
+    throw new Error(`Object ${oid} is not a ${kind}.`);
+  const result = await verifyObjectSignature(db, kind, object.object);
+  logger.info("signature:verified", { kind, oid, status: result.status, format: result.format });
+  return result;
 }

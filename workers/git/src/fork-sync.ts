@@ -4,6 +4,7 @@ import { createLogger } from "../../../src/worker/common/logger";
 import { GitWriteInputError } from "./changes";
 import { gitHttpClient } from "./http";
 import { resolveCommit } from "./read";
+import { cachedReadToken } from "./read-token";
 import { checkout, GitWriteConflict, revokeWriteToken } from "./write";
 
 const MAX_AHEAD_COMMITS = 250;
@@ -56,7 +57,7 @@ export async function syncForkBranch(
   const state = await checkout(fork, branch, forkTip.hash, level);
   const { fs, dir, http, info, token, logger } = state;
   const upstreamInfo = await upstream.info();
-  const upstreamToken = await upstream.createToken("read", 60);
+  const upstreamToken = await cachedReadToken(upstream, upstreamInfo.name);
   try {
     await git.addRemote({ fs, dir, remote: "upstream", url: upstreamInfo.remote });
     const fetched = await git.fetch({
@@ -109,6 +110,5 @@ export async function syncForkBranch(
     throw error;
   } finally {
     await revokeWriteToken(fork, token.id, logger);
-    await revokeWriteToken(upstream, upstreamToken.id, logger);
   }
 }
