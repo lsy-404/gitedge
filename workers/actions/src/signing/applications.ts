@@ -1045,30 +1045,37 @@ export async function approveUploadProfile(
       );
   }
   try {
-    return await approveSigningProfileDocument(env, user, repositoryId, name, {
+    const { approvedAt: _approvedAt, ...profile } = await approveSigningProfileDocument(
+      env,
+      user,
+      repositoryId,
       name,
-      platform: "ios",
-      timeoutMinutes: workflow.timeoutMinutes,
-      enabled: true,
-      workflowPath: workflow.workflowPath,
-      workflowOid: workflow.workflowOid,
-      policy: {
-        stage: "ios_sign",
-        teamId: settings.teamId,
-        upload: requestedBundleId ? "fixed" : "derived",
-        project: {
-          id: name,
-          enabled: true,
-          max_artifact_bytes: SIGNING_IPA_MAX_BYTES,
-          ios: {
-            bundle_id: bundleId,
-            architecture: "arm64",
-            max_unpacked_bytes: UPLOAD_MAX_UNPACKED_BYTES,
+      {
+        name,
+        platform: "ios",
+        timeoutMinutes: workflow.timeoutMinutes,
+        enabled: true,
+        workflowPath: workflow.workflowPath,
+        workflowOid: workflow.workflowOid,
+        policy: {
+          stage: "ios_sign",
+          teamId: settings.teamId,
+          upload: requestedBundleId ? "fixed" : "derived",
+          project: {
+            id: name,
+            enabled: true,
+            max_artifact_bytes: SIGNING_IPA_MAX_BYTES,
+            ios: {
+              bundle_id: bundleId,
+              architecture: "arm64",
+              max_unpacked_bytes: UPLOAD_MAX_UNPACKED_BYTES,
+            },
           },
+          sourceRepositories: [],
         },
-        sourceRepositories: [],
-      },
-    });
+      }
+    );
+    return profile;
   } catch (error) {
     throw workflowFailure(error) ?? error;
   }
