@@ -21,6 +21,7 @@ const UserProfileView = () => import("./pages/UserProfileView.vue");
 const ExploreView = () => import("./pages/ExploreView.vue");
 const StarredView = () => import("./pages/StarredView.vue");
 const ApiDocsView = () => import("./pages/ApiDocsView.vue");
+const ReauthCompleteView = () => import("./pages/ReauthCompleteView.vue");
 import { refreshSession, sessionState } from "./lib/session";
 
 declare module "vue-router" {
@@ -67,6 +68,7 @@ export const router = createRouter({
       component: InviteAcceptView,
       meta: { allowAnonymous: true, title: "inviteTitle" },
     },
+    { path: "/reauth/complete", component: ReauthCompleteView, meta: { title: "reauthTitle" } },
     { path: "/git/authorize", component: GitAuthorizeView, meta: { title: "gitAuthorizeTitle" } },
     { path: "/admin", component: AdminView, meta: { title: "adminTitle" } },
     { path: "/dashboard", component: DashboardView, meta: { title: "dashboard" } },

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRoute } from "vue-router";
 import type { SecuritySummary } from "../../../../packages/contracts/src/security";
 import { api, errorMessage, ssoAuthorizationUrl } from "../lib/api";
+import { REAUTH_CHANNEL, REAUTH_COMPLETE_PATH, type ReauthResult } from "../lib/reauth";
 import { securityErrorMessage } from "../lib/security";
 import { passkeyPromptCancelled, promptPasskeyAuthentication } from "../lib/webauthn";
 import NoticeBar from "./NoticeBar.vue";
@@ -12,7 +12,6 @@ import TextField from "./TextField.vue";
 const props = defineProps<{ summary: SecuritySummary }>();
 const emit = defineEmits<{ confirmed: [] }>();
 const { t } = useI18n();
-const route = useRoute();
 
 type Method = SecuritySummary["recentAuth"]["methods"][number];
 const available = computed(() => props.summary.recentAuth.methods);
@@ -22,7 +21,9 @@ const value = ref("");
 const busy = ref(false);
 const error = ref("");
 const busyProviderId = ref("");
-const ssoError = ref(callbackError(String(route.query.error || "")));
+const ssoError = ref("");
+let channel: BroadcastChannel | null = null;
+let watcher: ReturnType<typeof setInterval> | undefined;
 
 function callbackError(code: string): string {
   if (code === "sso_reauth_mismatch") return t("reauthSsoMismatch");
@@ -37,24 +38,47 @@ const labels = {
   recovery: "secondFactorRecovery",
 } as const;
 
+function closeChannel(): void {
+  clearInterval(watcher);
+  channel?.close();
+  channel = null;
+}
+
+onBeforeUnmount(closeChannel);
+
 async function verifyWithSso(providerId: string): Promise<void> {
-  busyProviderId.value = providerId;
   ssoError.value = "";
-  try {
-    const current = new URL(route.fullPath, window.location.origin);
-    current.searchParams.delete("error");
-    current.searchParams.delete("reauth");
-    const response = await api.reauthSso(providerId, `${current.pathname}${current.search}`);
-    const target = ssoAuthorizationUrl(response.url);
-    if (!target) {
-      ssoError.value = t("reauthSsoStartError");
-      return;
-    }
-    window.location.assign(target.href);
-  } catch (cause) {
-    ssoError.value = errorMessage(cause, t, {}, "reauthSsoStartError");
-  } finally {
+  // Opened synchronously inside the click so the browser does not block it.
+  const popup = window.open("", "gitedge-reauth", "popup,width=520,height=720");
+  if (!popup) {
+    ssoError.value = t("reauthPopupBlocked");
+    return;
+  }
+  busyProviderId.value = providerId;
+  closeChannel();
+  channel = new BroadcastChannel(REAUTH_CHANNEL);
+  channel.onmessage = (event: MessageEvent<ReauthResult>) => {
+    closeChannel();
     busyProviderId.value = "";
+    if (event.data.status === "confirmed") emit("confirmed");
+    else ssoError.value = callbackError(event.data.error) || t("reauthSsoFailed");
+  };
+  // Re-enable the button when the window is closed early; a late result still arrives on the channel.
+  watcher = setInterval(() => {
+    if (!popup.closed) return;
+    clearInterval(watcher);
+    busyProviderId.value = "";
+  }, 500);
+  try {
+    const response = await api.reauthSso(providerId, REAUTH_COMPLETE_PATH);
+    const target = ssoAuthorizationUrl(response.url);
+    if (!target) throw new Error("reauth_target_invalid");
+    popup.location.href = target.href;
+  } catch (cause) {
+    popup.close();
+    closeChannel();
+    busyProviderId.value = "";
+    ssoError.value = errorMessage(cause, t, {}, "reauthSsoStartError");
   }
 }
 

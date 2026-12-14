@@ -46,7 +46,9 @@ export const securityMessages = {
     reauthRequired: "确认已过期，请重新验证身份后再试。",
     reauthUnavailable: "此账户没有可用于再次确认的凭证。请退出后重新登录，再进行此操作。",
     reauthSso: "通过 {label} 验证",
-    reauthSsoHint: "将跳转到身份提供方重新登录，完成后返回此页面。",
+    reauthSsoHint: "将在弹出窗口中到身份提供方重新登录，完成后窗口自动关闭。",
+    reauthPopupBlocked: "浏览器拦截了验证窗口。请允许此站点打开弹出窗口后重试。",
+    reauthPopupDone: "身份已确认，可以关闭此窗口。",
     reauthSsoStartError: "无法开始身份提供方验证。请重试。",
     reauthSsoMismatch: "身份提供方返回的不是此账户关联的身份。请使用关联的身份重新验证。",
     reauthSsoExpired: "验证请求已过期或当前登录已失效。请重试。",
@@ -154,7 +156,11 @@ export const securityMessages = {
     reauthUnavailable:
       "This account has no credential that can confirm your identity. Sign out and sign in again, then retry.",
     reauthSso: "Verify with {label}",
-    reauthSsoHint: "You will sign in again at the identity provider and return to this page.",
+    reauthSsoHint:
+      "A window opens for you to sign in again at the identity provider; it closes when you finish.",
+    reauthPopupBlocked:
+      "The browser blocked the verification window. Allow pop-ups for this site and retry.",
+    reauthPopupDone: "Identity confirmed. You can close this window.",
     reauthSsoStartError: "Unable to start identity provider verification. Try again.",
     reauthSsoMismatch:
       "The identity provider returned an identity that is not linked to this account. Verify with the linked identity.",

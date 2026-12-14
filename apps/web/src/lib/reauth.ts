@@ -19,3 +19,8 @@ export function useReauthRetry() {
 
   return { pending, intercept, confirmed };
 }
+
+export const REAUTH_CHANNEL = "gitedge-reauth";
+export const REAUTH_COMPLETE_PATH = "/reauth/complete";
+
+export type ReauthResult = { status: "confirmed" } | { status: "failed"; error: string };

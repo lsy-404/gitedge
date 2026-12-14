@@ -1243,7 +1243,14 @@ export async function handleSigningRoute(
           : error instanceof Error
             ? "Error"
             : "unknown";
-    logger.error("signing:admission-failed", { phase, code: errorCode, errorType });
+    logger.error("signing:admission-failed", {
+      phase,
+      code: errorCode,
+      errorType,
+      ...(errorCode === "unclassified" && {
+        detail: message.replace(/[\x00-\x1f\x7f-\x9f]+/g, " ").slice(0, 200),
+      }),
+    });
     return errorResponse(503, "signing_unavailable", "Signing service is unavailable.");
   }
 }
