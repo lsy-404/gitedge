@@ -818,26 +818,24 @@ export async function storeRunnerReport(
   budget: RunnerBudget | null,
   now: number
 ): Promise<void> {
-  await env.DB.prepare(
-    `UPDATE actions_runners SET capacity_json=?,budget_json=COALESCE(?,budget_json),
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE actions_runners SET capacity_json=?,budget_json=COALESCE(?,budget_json),
       capacity_reported_at=?,last_seen_at=?,connected=1 WHERE id=? AND revoked_at IS NULL`
-  )
-    .bind(JSON.stringify(capacity), budget ? JSON.stringify(budget) : null, now, now, runner.id)
-    .run();
-  await env.DB.prepare(
-    `INSERT INTO actions_runner_samples (runner_id,minute,load1,mem_free_mb,busy)
+    ).bind(JSON.stringify(capacity), budget ? JSON.stringify(budget) : null, now, now, runner.id),
+    env.DB.prepare(
+      `INSERT INTO actions_runner_samples (runner_id,minute,load1,mem_free_mb,busy)
      VALUES (?,?,?,?,?) ON CONFLICT(runner_id,minute) DO UPDATE SET
        busy=MAX(busy,excluded.busy),mem_free_mb=MIN(mem_free_mb,excluded.mem_free_mb),
        load1=COALESCE(excluded.load1,load1)`
-  )
-    .bind(
+    ).bind(
       runner.id,
       Math.floor(now / 60_000),
       capacity.load1,
       capacity.memFreeMb,
       Number(capacity.busy > 0)
-    )
-    .run();
+    ),
+  ]);
 }
 
 export async function touchRunnerPresence(

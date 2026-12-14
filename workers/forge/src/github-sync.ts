@@ -1070,24 +1070,26 @@ export async function drainGithubSync(env: ForgeEnv, connectionId?: string): Pro
 }
 
 export async function purgeGithubSyncJobs(env: ForgeEnv): Promise<void> {
-  // Rank the full history once so every ref keeps its latest successful sync across the cutoff.
+  // The newest successful push of each ref survives so its sync baseline stays known.
   const result = await env.DB.prepare(
     `DELETE FROM forge_github_jobs
      WHERE id IN (
-       SELECT id FROM forge_github_jobs
-       WHERE completed_at<? AND status IN ('success','ignored')
-         AND id NOT IN (
-           SELECT id FROM (
-             SELECT id, json_extract(payload,'$.ref') AS ref,
-               ROW_NUMBER() OVER (
-                 PARTITION BY connection_id, json_extract(payload,'$.ref')
-                 ORDER BY completed_at DESC,created_at DESC,id DESC
-               ) AS position
-             FROM forge_github_jobs
-             WHERE event='push' AND status='success' AND json_valid(payload)
+       SELECT old.id FROM forge_github_jobs old INDEXED BY idx_github_jobs_completed
+       WHERE old.completed_at<? AND old.status IN ('success','ignored')
+         AND NOT (
+           old.event='push' AND old.status='success' AND json_valid(old.payload)
+           AND (
+             json_extract(old.payload,'$.ref') IS NULL
+             OR NOT EXISTS (
+               SELECT 1 FROM forge_github_jobs newer
+               WHERE newer.connection_id=old.connection_id AND newer.event='push'
+                 AND newer.status='success' AND json_valid(newer.payload)
+                 AND json_extract(newer.payload,'$.ref')=json_extract(old.payload,'$.ref')
+                 AND (newer.completed_at,newer.created_at,newer.id)>(old.completed_at,old.created_at,old.id)
+             )
            )
-           WHERE position=1 OR ref IS NULL
          )
+       ORDER BY old.completed_at
        LIMIT 200
      )`
   )

@@ -12,7 +12,6 @@ import {
   RUNNER_DISPATCH_MAX_RUNNERS,
   RUNNER_OFFER_TIMEOUT_MS,
   RUNNER_SOCKET_STALE_MS,
-  RUNNER_SOCKET_SWEEP_MS,
   runnerTypeRank,
   SLOT_RUNNER_TYPES,
   type RunnerBudget,
@@ -412,6 +411,7 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
       state.reportedAt < now - RUNNER_CAPACITY_STALE_MS
     )
       await this.dispatch();
+    else await this.scheduleAlarm();
   }
 
   private async handleAccept(ws: WebSocket, state: SocketState, offerId: string): Promise<void> {
@@ -852,16 +852,24 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
     });
   }
 
+  // Wakes only for offer and decline expiry or for the moment a silent socket turns stale; healthy
+  // reports keep pushing that moment forward, so an idle dispatcher is not woken by a timer.
   private async scheduleAlarm(): Promise<void> {
     const next = this.ctx.storage.sql
       .exec<{ at: number | null }>(
         `SELECT MIN(at) AS at FROM (SELECT expires_at AS at FROM offers UNION ALL SELECT until AS at FROM declines)`
       )
       .one().at;
-    const now = Date.now();
-    const sweep = this.openSockets().length > 0 ? now + RUNNER_SOCKET_SWEEP_MS : null;
-    const at = next === null ? sweep : sweep === null ? next : Math.min(next, sweep);
+    let stale: number | null = null;
+    for (const socket of this.openSockets()) {
+      const state = this.socketState(socket);
+      if (!state) continue;
+      const deadline =
+        (state.ready ? state.reportedAt : state.windowStart) + RUNNER_SOCKET_STALE_MS + 1;
+      stale = stale === null ? deadline : Math.min(stale, deadline);
+    }
+    const at = next === null ? stale : stale === null ? next : Math.min(next, stale);
     if (at === null) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(Math.max(at, now + 1));
+    else await this.ctx.storage.setAlarm(Math.max(at, Date.now() + 1));
   }
 }

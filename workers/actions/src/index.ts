@@ -751,14 +751,23 @@ async function publishActionOutputs(
 
 async function publishPendingOutputs(env: ActionsEnv): Promise<void> {
   const rows = await env.DB.prepare(
-    "SELECT id FROM actions_runs WHERE executor = 'container' ORDER BY created_at DESC LIMIT ?"
+    "SELECT id, created_at FROM actions_runs WHERE executor = 'container' AND outputs_settled_at IS NULL ORDER BY created_at DESC LIMIT ?"
   )
     .bind(MAX_RUN_LIST)
-    .all<{ id: string }>();
+    .all<{ id: string; created_at: number }>();
   let transferred = 0;
   for (const row of rows.results) {
     const stub = actionStub(env, row.id);
-    const outputs = await stub.getOutputMetadata();
+    const run = await stub.getRun();
+    if (run ? run.status !== "completed" : Date.now() - row.created_at < MISSING_RUN_TIMEOUT_MS)
+      continue;
+    const outputs = run ? await stub.getOutputMetadata() : [];
+    if (!outputs.length) {
+      await env.DB.prepare("UPDATE actions_runs SET outputs_settled_at = ? WHERE id = ?")
+        .bind(Date.now(), row.id)
+        .run();
+      continue;
+    }
     const pendingBytes = outputs.reduce((total, item) => total + item.size, 0);
     if (pendingBytes > MAX_ARCHIVE_BYTES - transferred) continue;
     await publishActionOutputs(env, row.id, stub);
