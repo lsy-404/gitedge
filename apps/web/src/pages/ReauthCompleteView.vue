@@ -8,15 +8,21 @@ import "../styles/auth.css";
 
 const { t } = useI18n();
 const route = useRoute();
-const confirmed = ref(false);
+const succeeded = ref(false);
+
+function result(): ReauthResult {
+  const { reauth, request, ticket, error } = route.query;
+  if (reauth === "confirmed") return { status: "confirmed" };
+  if (typeof request === "string" && typeof ticket === "string")
+    return { status: "verified", request, ticket };
+  return { status: "failed", error: String(error || "") };
+}
 
 onMounted(() => {
-  confirmed.value = route.query.reauth === "confirmed";
-  const result: ReauthResult = confirmed.value
-    ? { status: "confirmed" }
-    : { status: "failed", error: String(route.query.error || "") };
+  const outcome = result();
+  succeeded.value = outcome.status !== "failed";
   const channel = new BroadcastChannel(REAUTH_CHANNEL);
-  channel.postMessage(result);
+  channel.postMessage(outcome);
   channel.close();
   window.close();
 });
@@ -25,8 +31,8 @@ onMounted(() => {
 <template>
   <section class="auth-page">
     <div class="auth-card" aria-live="polite">
-      <NoticeBar :intent="confirmed ? 'success' : 'error'">{{
-        confirmed ? t("reauthPopupDone") : t("reauthSsoFailed")
+      <NoticeBar :intent="succeeded ? 'success' : 'error'">{{
+        succeeded ? t("reauthPopupDone") : t("reauthSsoFailed")
       }}</NoticeBar>
     </div>
   </section>

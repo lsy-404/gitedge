@@ -96,7 +96,11 @@ async function reauthProviders(
     .filter((provider) =>
       linked.results.some((row) => row.providerId === provider.id && row.issuer === provider.issuer)
     )
-    .map((provider) => ({ id: provider.id, label: provider.label }));
+    .map((provider) => ({
+      id: provider.id,
+      label: provider.label,
+      stepUp: provider.protocol === "oidc" && Boolean(provider.stepUp && env.SSO_STEP_UP),
+    }));
 }
 
 async function summary(env: SecurityEnv, session: HumanSession): Promise<SecuritySummary> {

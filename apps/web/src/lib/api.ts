@@ -1049,6 +1049,19 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ returnTo }),
     }),
+  ssoStepUp: (providerId: string) =>
+    request<{ requestId: string; nonce: string; url: string }>(
+      `/api/auth/sso/${encodeURIComponent(providerId)}/step-up`,
+      { method: "POST" }
+    ),
+  completeSsoStepUp: (
+    providerId: string,
+    input: { requestId: string; ticket: string; nonce: string }
+  ) =>
+    request<{ recentAuthAt: number }>(
+      `/api/auth/sso/${encodeURIComponent(providerId)}/step-up-complete`,
+      { method: "POST", body: JSON.stringify(input) }
+    ),
   reauthSso: (providerId: string, returnTo: string) =>
     request<{ url: string }>(`/api/auth/sso/${encodeURIComponent(providerId)}/reauth`, {
       method: "POST",

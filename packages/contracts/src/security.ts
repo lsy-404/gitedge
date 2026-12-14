@@ -148,7 +148,7 @@ export interface SecuritySummary {
     expiresAt: number | null;
     methods: ("password" | SecondFactorMethod)[];
     /** Configured SSO providers with an identity linked to this account. */
-    sso: { id: string; label: string }[];
+    sso: { id: string; label: string; stepUp: boolean }[];
   };
 }
 

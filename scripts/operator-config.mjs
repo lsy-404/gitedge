@@ -123,6 +123,18 @@ export function renderWorkerConfig(service, operator, extraVars = {}) {
     ...extraVars,
   };
   if (service === "auth") vars.SSO_PROVIDERS_JSON = JSON.stringify(operator.ssoProviders);
+  const stepUp =
+    service === "auth" ? operator.ssoProviders.find((provider) => provider.stepUp)?.stepUp : null;
+  if (stepUp)
+    config.services = [
+      ...(config.services ?? []),
+      {
+        binding: "SSO_STEP_UP",
+        service: stepUp.worker,
+        entrypoint: "ServiceSecurityConnector",
+        props: { service: stepUp.service },
+      },
+    ];
   if (Object.keys(vars).length > 0) config.vars = vars;
   return config;
 }

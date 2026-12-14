@@ -4,6 +4,7 @@ import { createLogger } from "../../../../src/worker/common/logger";
 import { readTextLimited } from "../../../../src/worker/common/readText";
 import { createToken, hashToken, issueSession, createSessionCookie, readCookie } from "../session";
 import { ssoProviders, ssoSecrets } from "./config";
+import { completeStepUp, startStepUp } from "./step-up";
 import {
   findSsoIdentity,
   listSsoIdentities,
@@ -231,6 +232,15 @@ async function handleSsoRequest(
     secrets = ssoSecrets(env, provider);
   } catch {
     return errorResponse(503, "sso_configuration", "SSO provider credentials are unavailable.");
+  }
+  if ((parts[2] === "step-up" || parts[2] === "step-up-complete") && request.method === "POST") {
+    if (!user || user.agentSession || request.headers.has("Authorization"))
+      return errorResponse(401, "unauthorized", "A human account session is required.");
+    if (request.headers.get("Origin") !== url.origin)
+      return errorResponse(403, "forbidden", "Same-origin account management is required.");
+    return parts[2] === "step-up"
+      ? startStepUp(request, env, provider, user)
+      : completeStepUp(request, env, provider, user);
   }
   if (parts[2] === "metadata" && request.method === "GET" && provider.protocol === "saml") {
     return new Response(samlMetadata(provider, secrets, callbackUrl(request, provider)), {

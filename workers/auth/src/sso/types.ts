@@ -9,6 +9,8 @@ export interface OidcProvider extends SsoProviderBase {
   clientId: string;
   scopes: string[];
   tokenAuthMethod: "client_secret_basic" | "client_secret_post" | "none";
+  /** The identity provider's step-up verification connector, bound to Auth as `SSO_STEP_UP`. */
+  stepUp?: { worker: string; service: string };
 }
 export interface SamlProvider extends SsoProviderBase {
   protocol: "saml";
@@ -46,6 +48,7 @@ export interface SsoEnvironment {
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   SSO_SECRETS_JSON?: string;
+  SSO_STEP_UP?: Fetcher;
   DEFAULT_USER_GROUP: string;
   LOG_LEVEL?: string;
 }

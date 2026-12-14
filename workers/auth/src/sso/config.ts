@@ -32,6 +32,13 @@ const providerSchema = z.discriminatedUnion("protocol", [
       tokenAuthMethod: z
         .enum(["client_secret_basic", "client_secret_post", "none"])
         .default("client_secret_basic"),
+      stepUp: z
+        .object({
+          worker: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+          service: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/),
+        })
+        .strict()
+        .optional(),
     })
     .strict(),
   z
@@ -55,6 +62,11 @@ const providersSchema = z
   .refine(
     (providers) => new Set(providers.map((provider) => provider.id)).size === providers.length,
     "Provider identifiers must be unique."
+  )
+  .refine(
+    (providers) =>
+      providers.filter((provider) => provider.protocol === "oidc" && provider.stepUp).length <= 1,
+    "Only one provider can offer step-up verification."
   );
 const secretsSchema = z.record(
   z.string(),

@@ -22,8 +22,6 @@ const busy = ref(false);
 const error = ref("");
 const busyProviderId = ref("");
 const ssoError = ref("");
-let channel: BroadcastChannel | null = null;
-let watcher: ReturnType<typeof setInterval> | undefined;
 
 function callbackError(code: string): string {
   if (code === "sso_reauth_mismatch") return t("reauthSsoMismatch");
@@ -38,45 +36,107 @@ const labels = {
   recovery: "secondFactorRecovery",
 } as const;
 
-function closeChannel(): void {
-  clearInterval(watcher);
-  channel?.close();
-  channel = null;
+let stopListening = (): void => {};
+
+onBeforeUnmount(() => stopListening());
+
+type Provider = SecuritySummary["recentAuth"]["sso"][number];
+
+function finish(result: ReauthResult, provider: Provider, pending: StepUp | null): void {
+  if (result.status === "confirmed") {
+    stopListening();
+    emit("confirmed");
+  } else if (result.status === "verified") {
+    if (!pending || result.request !== pending.requestId) return;
+    stopListening();
+    void redeem(provider, pending, result.ticket);
+    return;
+  } else {
+    stopListening();
+    ssoError.value =
+      result.error === "cancelled"
+        ? t("reauthStepUpCancelled")
+        : callbackError(result.error) || t("reauthSsoFailed");
+  }
+  busyProviderId.value = "";
 }
 
-onBeforeUnmount(closeChannel);
+type StepUp = { requestId: string; nonce: string; origin: string };
 
-async function verifyWithSso(providerId: string): Promise<void> {
+async function redeem(provider: Provider, pending: StepUp, ticket: string): Promise<void> {
+  try {
+    await api.completeSsoStepUp(provider.id, {
+      requestId: pending.requestId,
+      ticket,
+      nonce: pending.nonce,
+    });
+    emit("confirmed");
+  } catch (cause) {
+    ssoError.value = errorMessage(cause, t, {}, "reauthSsoFailed");
+  } finally {
+    busyProviderId.value = "";
+  }
+}
+
+async function verifyWithSso(provider: Provider): Promise<void> {
   ssoError.value = "";
+  stopListening();
   // Opened synchronously inside the click so the browser does not block it.
-  const popup = window.open("", "gitedge-reauth", "popup,width=520,height=720");
+  const popup = window.open("", "gitedge-reauth", "popup,width=480,height=680");
   if (!popup) {
     ssoError.value = t("reauthPopupBlocked");
     return;
   }
-  busyProviderId.value = providerId;
-  closeChannel();
-  channel = new BroadcastChannel(REAUTH_CHANNEL);
-  channel.onmessage = (event: MessageEvent<ReauthResult>) => {
-    closeChannel();
-    busyProviderId.value = "";
-    if (event.data.status === "confirmed") emit("confirmed");
-    else ssoError.value = callbackError(event.data.error) || t("reauthSsoFailed");
+  busyProviderId.value = provider.id;
+  let pending: StepUp | null = null;
+  // The identity provider posts the step-up result to the opener; a redirect back to this site arrives on the channel.
+  const channel = new BroadcastChannel(REAUTH_CHANNEL);
+  channel.onmessage = (event: MessageEvent<ReauthResult>) => finish(event.data, provider, pending);
+  const onMessage = (event: MessageEvent) => {
+    const data = event.data as {
+      type?: unknown;
+      request?: unknown;
+      ticket?: unknown;
+      error?: unknown;
+    };
+    if (!pending || event.origin !== pending.origin || event.source !== popup) return;
+    if (data?.type !== "voidcarve-verification" || data.request !== pending.requestId) return;
+    finish(
+      typeof data.ticket === "string"
+        ? { status: "verified", request: pending.requestId, ticket: data.ticket }
+        : { status: "failed", error: String(data.error ?? "") },
+      provider,
+      pending
+    );
   };
-  // Re-enable the button when the window is closed early; a late result still arrives on the channel.
-  watcher = setInterval(() => {
+  window.addEventListener("message", onMessage);
+  // Re-enable the button when the window is closed early; a late result still arrives.
+  const watcher = setInterval(() => {
     if (!popup.closed) return;
     clearInterval(watcher);
-    busyProviderId.value = "";
+    if (busyProviderId.value === provider.id) busyProviderId.value = "";
   }, 500);
+  stopListening = () => {
+    clearInterval(watcher);
+    channel.close();
+    window.removeEventListener("message", onMessage);
+  };
   try {
-    const response = await api.reauthSso(providerId, REAUTH_COMPLETE_PATH);
-    const target = ssoAuthorizationUrl(response.url);
-    if (!target) throw new Error("reauth_target_invalid");
-    popup.location.href = target.href;
+    if (provider.stepUp) {
+      const started = await api.ssoStepUp(provider.id);
+      const target = ssoAuthorizationUrl(started.url);
+      if (!target) throw new Error("reauth_target_invalid");
+      pending = { requestId: started.requestId, nonce: started.nonce, origin: target.origin };
+      popup.location.href = target.href;
+    } else {
+      const response = await api.reauthSso(provider.id, REAUTH_COMPLETE_PATH);
+      const target = ssoAuthorizationUrl(response.url);
+      if (!target) throw new Error("reauth_target_invalid");
+      popup.location.href = target.href;
+    }
   } catch (cause) {
     popup.close();
-    closeChannel();
+    stopListening();
     busyProviderId.value = "";
     ssoError.value = errorMessage(cause, t, {}, "reauthSsoStartError");
   }
@@ -157,7 +217,7 @@ async function submit(): Promise<void> {
           :key="provider.id"
           type="button"
           :disabled="Boolean(busyProviderId)"
-          @click="verifyWithSso(provider.id)"
+          @click="verifyWithSso(provider)"
         >
           {{
             busyProviderId === provider.id

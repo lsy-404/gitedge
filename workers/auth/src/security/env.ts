@@ -11,6 +11,7 @@ export interface SecurityEnv {
   readonly PUBLIC_ORIGIN?: string;
   readonly TOTP_ENCRYPTION_KEY?: string;
   readonly SSO_PROVIDERS_JSON?: string;
+  readonly SSO_STEP_UP?: Fetcher;
 }
 
 export function publicOrigin(env: SecurityEnv, request: Request): string {
