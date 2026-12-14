@@ -10,12 +10,12 @@ import {
   TrustedUserSchema,
   REPOSITORY_ACCESS_DENIED_HEADER,
   trustedHeaders,
-  consumeRateLimit,
+  consumeRequestLimit,
   parseUserGroupLimits,
   type HealthResponse,
   type ServiceHealth,
   type RateLimitDecision,
-  type RateLimitNamespace,
+  type RequestRateLimiter,
   type TrustedUser,
 } from "../../../packages/contracts/src/index";
 import { ipMatchesRange, IP_RPM_MAX, IP_RPM_MIN } from "../../../packages/contracts/src/ip-access";
@@ -49,7 +49,7 @@ export interface GatewayEnv {
   DEPLOY?: GatewayService;
   ACTIONS?: GatewayService;
   MCP?: GatewayService;
-  RATE_LIMITER: RateLimitNamespace;
+  REQUEST_LIMITER: RequestRateLimiter;
   IP_RPM_LIMIT?: string;
   USER_GROUP_LIMITS_JSON?: string;
   PRIVATE_REPOSITORY_RESPONSE?: string;
@@ -334,7 +334,7 @@ async function enforceIpLimit(request: Request, env: GatewayEnv): Promise<Respon
     });
     return Response.json({ error: "Request policy is temporarily unavailable" }, { status: 503 });
   }
-  const decision = await consumeRateLimit(env.RATE_LIMITER, `ip:${rateLimitIpKey(ip)}`, limit);
+  const decision = await consumeRequestLimit(env.REQUEST_LIMITER, `ip:${rateLimitIpKey(ip)}`, limit);
   return rateLimitedResponse(decision);
 }
 
@@ -368,8 +368,8 @@ async function enforceUserLimit(
   env: GatewayEnv
 ): Promise<Response | null> {
   const limits = parseUserGroupLimits(env.USER_GROUP_LIMITS_JSON);
-  const decision = await consumeRateLimit(
-    env.RATE_LIMITER,
+  const decision = await consumeRequestLimit(
+    env.REQUEST_LIMITER,
     `user:${session.groupKey}:${session.id}`,
     (Object.hasOwn(limits, session.groupKey) ? limits[session.groupKey] : limits.free).rpm
   );
@@ -425,13 +425,6 @@ async function handleHealth(env: GatewayEnv): Promise<Response> {
   const probes: [string, () => Promise<boolean>][] = [];
   for (const [name, service] of bound)
     if (service) probes.push([name, () => probeService(service, "/internal/health")]);
-  probes.push([
-    "limits",
-    async () => {
-      await consumeRateLimit(env.RATE_LIMITER, "health-probe", 1);
-      return true;
-    },
-  ]);
   probes.push(["d1", () => probeService(env.FORGE, "/internal/health/d1")]);
   const services: Record<string, ServiceHealth> = {};
   for (const [name, probe] of probes) services[name] = await runProbe(name, probe, logger);
@@ -455,7 +448,7 @@ async function enforceArchiveLimit(
   const key = session.authenticated
     ? `archive:user:${session.id}`
     : `archive:ip:${rateLimitIpKey(request.headers.get("CF-Connecting-IP") || "unknown")}`;
-  return rateLimitedResponse(await consumeRateLimit(env.RATE_LIMITER, key, ARCHIVE_RPM_LIMIT));
+  return rateLimitedResponse(await consumeRequestLimit(env.REQUEST_LIMITER, key, ARCHIVE_RPM_LIMIT));
 }
 
 async function enforceImportLimit(
@@ -470,7 +463,7 @@ async function enforceImportLimit(
   )
     return null;
   return rateLimitedResponse(
-    await consumeRateLimit(env.RATE_LIMITER, `import:${session.id}`, IMPORT_RPM_LIMIT)
+    await consumeRequestLimit(env.REQUEST_LIMITER, `import:${session.id}`, IMPORT_RPM_LIMIT)
   );
 }
 
@@ -601,8 +594,8 @@ async function handleSite(request: Request, env: GatewayEnv, match: SiteMatch): 
       headers: { Location: match.location, "Cache-Control": "no-store" },
     });
   const limited = rateLimitedResponse(
-    await consumeRateLimit(
-      env.RATE_LIMITER,
+    await consumeRequestLimit(
+      env.REQUEST_LIMITER,
       `site:ip:${rateLimitIpKey(request.headers.get("CF-Connecting-IP") || "unknown")}`,
       parsePositiveLimit(env.SITE_IP_RPM_LIMIT, SITE_RPM_LIMIT)
     )

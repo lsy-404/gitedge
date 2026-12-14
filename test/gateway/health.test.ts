@@ -21,9 +21,7 @@ function environment(overrides: Partial<GatewayEnv> = {}): GatewayEnv {
     GIT: healthy(),
     DEPLOY: healthy(),
     ACTIONS: healthy(),
-    RATE_LIMITER: {
-      getByName: () => ({ consume: async () => ({ allowed: true, retryAfter: 0 }) }),
-    },
+    REQUEST_LIMITER: { limit: async () => ({ success: true }) },
     ...overrides,
   };
 }
@@ -42,7 +40,6 @@ describe("Gateway health", () => {
       "git",
       "deploy",
       "actions",
-      "limits",
       "d1",
     ]);
     for (const entry of Object.values<{ ok: boolean; latencyMs: number }>(body.services)) {
@@ -112,13 +109,11 @@ describe("Gateway health", () => {
     const response = await handleGatewayRequest(
       healthRequest(),
       environment({
-        RATE_LIMITER: {
-          getByName: () => ({ consume: async () => ({ allowed: false, retryAfter: 17 }) }),
-        },
+        REQUEST_LIMITER: { limit: async () => ({ success: false }) },
       })
     );
     expect(response.status).toBe(429);
-    expect(response.headers.get("Retry-After")).toBe("17");
+    expect(response.headers.get("Retry-After")).toBe("60");
   });
 
   it("does not expose the internal health routes publicly", async () => {

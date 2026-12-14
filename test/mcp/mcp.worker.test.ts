@@ -17,7 +17,7 @@ import {
   origin,
   type Person,
 } from "../support/stack";
-import { unlimitedRateLimiter } from "../support/rate-limiter";
+import { unlimitedRequestLimiter } from "../support/rate-limiter";
 
 const actionsEnv = { DB: authEnv.DB } as Parameters<typeof actions.fetch>[1];
 const gatewayEnv: GatewayEnv = {
@@ -27,7 +27,7 @@ const gatewayEnv: GatewayEnv = {
   FORGE: { fetch: (request) => forge.fetch(request, forgeEnv) },
   GIT: { fetch: async () => Response.json({ data: [] }) },
   ASSETS: { fetch: async () => new Response("asset") },
-  RATE_LIMITER: unlimitedRateLimiter,
+  REQUEST_LIMITER: unlimitedRequestLimiter,
   MCP: {
     fetch: (request) =>
       handleMcpRequest(request, {

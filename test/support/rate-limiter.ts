@@ -1,4 +1,8 @@
-import type { RateLimitDecision, RateLimitNamespace } from "../../packages/contracts/src/index";
+import type {
+  RateLimitDecision,
+  RateLimitNamespace,
+  RequestRateLimiter,
+} from "../../packages/contracts/src/index";
 
 export const unlimitedRateLimiter: RateLimitNamespace = {
   getByName: () => ({ consume: async () => ({ allowed: true, retryAfter: 0 }) }),
@@ -16,3 +20,10 @@ export function countingRateLimiter(): RateLimitNamespace {
     }),
   };
 }
+
+export const unlimitedRequestLimiter: RequestRateLimiter = {
+  limit: async () => ({ success: true }),
+};
+
+/** Reads back the per-minute limit that consumeRequestLimit encoded into a charge. */
+export const perMinuteFromDelta = (delta = 1): number => Math.round(6000 / delta);

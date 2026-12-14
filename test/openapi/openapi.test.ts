@@ -61,9 +61,7 @@ function routingEnvironment(received: Received[]): GatewayEnv {
     FORGE: record("forge"),
     GIT: record("git"),
     ASSETS: record("assets"),
-    RATE_LIMITER: {
-      getByName: () => ({ consume: async () => ({ allowed: true, retryAfter: 0 }) }),
-    },
+    REQUEST_LIMITER: { limit: async () => ({ success: true }) },
   };
 }
 

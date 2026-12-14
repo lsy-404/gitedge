@@ -5,7 +5,6 @@ import {
   type GatewayService,
 } from "../../workers/gateway/src/index";
 import { SharedRateLimitDurableObject } from "../../workers/limits/src/index";
-import { sha256Hex } from "../../packages/contracts/src/index";
 import { emptyGatewayDatabase } from "../support/gateway-database";
 
 function service(handler: (request: Request) => Response | Promise<Response>): GatewayService {
@@ -84,11 +83,7 @@ describe("Gateway strict rate limits", () => {
       FORGE: service(() => new Response("forge")),
       GIT: service(() => new Response("git")),
       IP_RPM_LIMIT: "1",
-      RATE_LIMITER: {
-        getByName: () => ({
-          consume: async () => ({ allowed: false, retryAfter: 42 }),
-        }),
-      },
+      REQUEST_LIMITER: { limit: async () => ({ success: false }) },
     };
     const response = await handleGatewayRequest(
       new Request("https://gitedge.example.com/owner/repo.git/info/refs", {
@@ -97,11 +92,10 @@ describe("Gateway strict rate limits", () => {
       env
     );
     expect(response.status).toBe(429);
-    expect(response.headers.get("Retry-After")).toBe("42");
-    expect(await response.json()).toEqual({ error: "Rate limit exceeded", retryAfter: 42 });
+    expect(response.headers.get("Retry-After")).toBe("60");
+    expect(await response.json()).toEqual({ error: "Rate limit exceeded", retryAfter: 60 });
   });
   it("limits repository import starts and retries per user", async () => {
-    const importKey = await sha256Hex("import:user-1");
     const consumed: string[] = [];
     let forwarded = 0;
     const env: GatewayEnv = {
@@ -115,15 +109,11 @@ describe("Gateway strict rate limits", () => {
         return Response.json({ data: {} }, { status: 202 });
       }),
       GIT: service(() => new Response("git")),
-      RATE_LIMITER: {
-        getByName: () => ({
-          consume: async (key: string) => {
-            consumed.push(key);
-            return key === importKey
-              ? { allowed: false, retryAfter: 30 }
-              : { allowed: true, retryAfter: 0 };
-          },
-        }),
+      REQUEST_LIMITER: {
+        limit: async ({ key }) => {
+          consumed.push(key);
+          return { success: key !== "import:user-1" };
+        },
       },
     };
     const send = (path: string, method = "POST") =>
@@ -137,12 +127,12 @@ describe("Gateway strict rate limits", () => {
     for (const path of ["/api/forge/repository-imports", "/api/forge/repository-imports/j/retry"]) {
       const response = await send(path);
       expect(response.status).toBe(429);
-      expect(response.headers.get("Retry-After")).toBe("30");
+      expect(response.headers.get("Retry-After")).toBe("60");
     }
     expect(forwarded).toBe(0);
     consumed.length = 0;
     expect((await send("/api/forge/repository-imports/j", "GET")).status).toBe(202);
-    expect(consumed).not.toContain(importKey);
+    expect(consumed).not.toContain("import:user-1");
     expect(forwarded).toBe(1);
   });
 });

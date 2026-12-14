@@ -5,15 +5,14 @@ import {
   type GatewayService,
 } from "../../workers/gateway/src/index";
 import { emptyGatewayDatabase } from "../support/gateway-database";
+import { perMinuteFromDelta } from "../support/rate-limiter";
 import { readTrustedUser } from "../../packages/contracts/src/index";
 
 function service(handler: (request: Request) => Response | Promise<Response>): GatewayService {
   return { fetch: async (request) => handler(request) };
 }
 
-const unlimitedRateLimiter = {
-  getByName: () => ({ consume: async () => ({ allowed: true, retryAfter: 0 }) }),
-};
+const unlimitedRequestLimiter = { limit: async () => ({ success: true }) };
 
 function environment(
   overrides: Partial<Record<"auth" | "forge" | "git" | "assets", GatewayService>> = {}
@@ -31,7 +30,7 @@ function environment(
     FORGE: overrides.forge ?? service(() => new Response("forge")),
     GIT: overrides.git ?? service(() => new Response("git")),
     ASSETS: overrides.assets ?? service(() => new Response("asset")),
-    RATE_LIMITER: unlimitedRateLimiter,
+    REQUEST_LIMITER: unlimitedRequestLimiter,
   };
 }
 
@@ -564,12 +563,11 @@ describe("Gateway routing", () => {
     it("gives source archives a tighter rate limit than other reads", async () => {
       const limits: number[] = [];
       const archiveLimited = {
-        getByName: () => ({
-          consume: async (_key: string, limit: number) => {
-            limits.push(limit);
-            return { allowed: limit !== 10, retryAfter: 60 };
-          },
-        }),
+        limit: async ({ delta }: { delta?: number }) => {
+          const limit = perMinuteFromDelta(delta);
+          limits.push(limit);
+          return { success: limit !== 10 };
+        },
       };
       let gitCalls = 0;
       const env: GatewayEnv = {
@@ -581,7 +579,7 @@ describe("Gateway routing", () => {
             return new Response("ok");
           }),
         }),
-        RATE_LIMITER: archiveLimited,
+        REQUEST_LIMITER: archiveLimited,
       };
       for (const path of ["/owner/repo/archive/main.zip", "/api/git/repositories/repo-1/archive"])
         expect(

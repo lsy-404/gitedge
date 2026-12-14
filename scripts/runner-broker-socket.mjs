@@ -2,10 +2,9 @@ import WebSocket from "ws";
 
 const maxOutboundBytes = 16 * 1024;
 const maxInboundBytes = 2 * 1024 * 1024;
-const reportIntervalMs = 30_000;
+const reportIntervalMs = 600_000;
 const pingIntervalMs = 30_000;
 const reportDeadlineMs = 20_000;
-const reportStallMs = 90_000;
 const revokedRetryMs = 60_000;
 const stableConnectionMs = 60_000;
 const maxBackoffMs = 60_000;
@@ -53,6 +52,8 @@ export function parseServerFrame(data) {
     throw new ProtocolError("Frame has no type.");
   const valid = (() => {
     switch (frame.type) {
+      case "poll":
+        return true;
       case "ready":
         return (
           isLabels(frame.runnerLabels, 40) &&
@@ -153,7 +154,6 @@ export async function runDispatchSocket({
         perMessageDeflate: false,
       });
       let reports = Promise.resolve();
-      let lastReportAt = 0; // of the current connection
       const send = (frame) => {
         const text = JSON.stringify(frame);
         if (Buffer.byteLength(text) > maxOutboundBytes)
@@ -168,8 +168,7 @@ export async function runDispatchSocket({
             if (settled || ws.readyState !== WebSocket.OPEN) return;
             const frame = await withDeadline(Promise.resolve().then(buildReport), reportDeadlineMs);
             if (send(frame)) {
-              lastReportAt = Date.now();
-              onReportSent?.(lastReportAt);
+              onReportSent?.(Date.now());
             }
           })
           .catch((error) =>
@@ -205,28 +204,25 @@ export async function runDispatchSocket({
       ws.on("open", () => {
         opened = true;
         openedAt.value = Date.now();
-        lastReportAt = openedAt.value;
         onOpen(control);
         sendReport();
         timers = [
           setInterval(sendReport, reportIntervalMs),
           setInterval(() => {
-            if (ws.readyState === WebSocket.OPEN && Date.now() - lastReportAt > reportStallMs) {
-              log.error(`${label}: no report was sent for 90 seconds; reconnecting.`);
-              return ws.terminate();
-            }
             if (!alive) return ws.terminate();
             alive = false;
-            ws.ping();
+            ws.send("ping");
           }, pingIntervalMs),
         ];
-      });
-      ws.on("pong", () => {
-        alive = true;
       });
       ws.on("message", (data, isBinary) => {
         if (settled || signal.aborted) return;
         if (isBinary) return violation("binary frame");
+        if (data.toString("utf8") === "pong") {
+          alive = true;
+          onReportSent?.(Date.now());
+          return;
+        }
         let frame;
         try {
           frame = parseServerFrame(data);
@@ -377,6 +373,9 @@ export function createDispatchSession({
     async onFrame(frame, connection) {
       if (!control || connection !== control) return;
       switch (frame.type) {
+        case "poll":
+          control?.sendReport();
+          return;
         case "ready":
           log.log(`${label}: connected to the dispatcher.`);
           return;

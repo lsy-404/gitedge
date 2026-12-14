@@ -107,6 +107,30 @@ export async function sha256Hex(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+export interface RequestRateLimiter {
+  limit(options: { key: string; delta?: number }): Promise<{ success: boolean }>;
+}
+
+// The Workers Rate Limiting binding has a fixed limit, so a per-minute limit of N is applied by
+// charging each request budget / N units against a budget-sized window.
+const REQUEST_LIMIT_BUDGET = 6000;
+const REQUEST_LIMIT_PERIOD_SECONDS = 60;
+
+export async function consumeRequestLimit(
+  limiter: RequestRateLimiter,
+  key: string,
+  perMinute: number
+): Promise<RateLimitDecision> {
+  if (perMinute === -1) return { allowed: true, retryAfter: 0 };
+  if (!Number.isFinite(perMinute) || perMinute <= 0)
+    return { allowed: false, retryAfter: REQUEST_LIMIT_PERIOD_SECONDS };
+  const delta = Math.max(1, Math.round(REQUEST_LIMIT_BUDGET / perMinute));
+  const { success } = await limiter.limit({ key, delta });
+  return success
+    ? { allowed: true, retryAfter: 0 }
+    : { allowed: false, retryAfter: REQUEST_LIMIT_PERIOD_SECONDS };
+}
+
 export async function consumeRateLimit(
   namespace: RateLimitNamespace,
   key: string,

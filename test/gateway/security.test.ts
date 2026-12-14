@@ -12,9 +12,7 @@ function service(handler: (request: Request) => Response | Promise<Response>): G
   return { fetch: async (request) => handler(request) };
 }
 
-const unlimitedRateLimiter = {
-  getByName: () => ({ consume: async () => ({ allowed: true, retryAfter: 0 }) }),
-};
+const unlimitedRequestLimiter = { limit: async () => ({ success: true }) };
 
 function environment(overrides: Partial<GatewayEnv> = {}): GatewayEnv {
   return {
@@ -25,7 +23,7 @@ function environment(overrides: Partial<GatewayEnv> = {}): GatewayEnv {
     ASSETS: service(
       () => new Response("<!doctype html>", { headers: { "Content-Type": "text/html" } })
     ),
-    RATE_LIMITER: unlimitedRateLimiter,
+    REQUEST_LIMITER: unlimitedRequestLimiter,
     ...overrides,
   };
 }
@@ -155,10 +153,10 @@ describe("Gateway address limiting", () => {
   it("charges clients in one /64 to the same bucket", async () => {
     const keys: string[] = [];
     const env = environment({
-      RATE_LIMITER: {
-        getByName: (name) => {
-          keys.push(name);
-          return { consume: async () => ({ allowed: true, retryAfter: 0 }) };
+      REQUEST_LIMITER: {
+        limit: async ({ key }) => {
+          keys.push(key);
+          return { success: true };
         },
       },
     });

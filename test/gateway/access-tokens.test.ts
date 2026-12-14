@@ -33,9 +33,7 @@ function environment(overrides: Partial<Record<"auth" | "forge" | "git", Gateway
     FORGE: overrides.forge ?? service(() => new Response("forge")),
     GIT: overrides.git ?? service(() => new Response("git")),
     ASSETS: service(() => new Response("asset")),
-    RATE_LIMITER: {
-      getByName: () => ({ consume: async () => ({ allowed: true, retryAfter: 0 }) }),
-    },
+    REQUEST_LIMITER: { limit: async () => ({ success: true }) },
   };
   return env;
 }

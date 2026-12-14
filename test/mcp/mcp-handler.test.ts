@@ -176,9 +176,7 @@ function stack(): Stack {
       return Response.json({ error: { code: "not_found", message: "Missing." } }, { status: 404 });
     }),
     ASSETS: service(() => new Response("asset")),
-    RATE_LIMITER: {
-      getByName: () => ({ consume: async () => ({ allowed: true, retryAfter: 0 }) }),
-    },
+    REQUEST_LIMITER: { limit: async () => ({ success: true }) },
   };
   env.MCP = service((request) =>
     handleMcpRequest(request, {

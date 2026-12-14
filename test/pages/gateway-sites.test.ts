@@ -15,9 +15,7 @@ import {
 
 const OID = "a".repeat(40);
 const calls: Request[] = [];
-const unlimited = {
-  getByName: () => ({ consume: async () => ({ allowed: true, retryAfter: 0 }) }),
-};
+const unlimited = { limit: async () => ({ success: true }) };
 const untouched: GatewayService = {
   fetch: async () => {
     throw new Error("service must not be called");
@@ -38,7 +36,7 @@ function environment(sitesHost?: string): GatewayEnv {
         });
       },
     },
-    RATE_LIMITER: unlimited,
+    REQUEST_LIMITER: unlimited,
     SITES_HOST: sitesHost,
   };
 }

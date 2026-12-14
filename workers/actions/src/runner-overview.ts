@@ -11,6 +11,7 @@ import {
   RunnerCapacitySchema,
   RunnerKitDigestSchema,
   RUNNER_CAPACITY_STALE_MS,
+  RUNNER_PRESENCE_STALE_MS,
   type JobClaim,
   type PreviousRunnerAttempts,
   type RegisteredRunner,
@@ -107,7 +108,6 @@ const MAX_QUEUE = 50;
 const MAX_SAMPLES = 96;
 const MAX_HISTORY = 50;
 // Brokers report about every 30 seconds; tolerate two missed reports.
-const OFFLINE_MS = 90_000;
 const HistoryCursorSchema = z
   .object({
     startedAt: z.number().int().nonnegative(),
@@ -187,7 +187,7 @@ async function visibleRunners(
 }
 
 function runnerOffline(row: RunnerDbRow, now: number): boolean {
-  return row.connected === 0 || row.last_seen_at === null || row.last_seen_at < now - OFFLINE_MS;
+  return row.connected === 0 || row.last_seen_at === null || row.last_seen_at < now - RUNNER_PRESENCE_STALE_MS;
 }
 
 function displayState(row: RunnerDbRow, busy: boolean, now: number): RunnerOverviewRunner["state"] {

@@ -11,6 +11,8 @@ import {
   RUNNER_DISPATCH_FRAME_WINDOW_MS,
   RUNNER_DISPATCH_MAX_RUNNERS,
   RUNNER_OFFER_TIMEOUT_MS,
+  RUNNER_POLL_INTERVAL_MS,
+  RUNNER_PRESENCE_STALE_MS,
   RUNNER_SOCKET_STALE_MS,
   runnerTypeRank,
   SLOT_RUNNER_TYPES,
@@ -99,6 +101,7 @@ const InboundFrameSchema = z.discriminatedUnion("type", [
 type OutboundFrame =
   | { type: "ready"; runnerLabels: string[]; kit: RunnerKit | null }
   | { type: "kit"; kit: RunnerKit }
+  | { type: "poll" }
   | {
       type: "offer";
       offerId: string;
@@ -157,7 +160,7 @@ export async function kickRunnerDispatch(env: RunnerEnv): Promise<void> {
   await env.DB.prepare(
     "UPDATE actions_runners SET connected=0 WHERE connected=1 AND (last_seen_at IS NULL OR last_seen_at<?)"
   )
-    .bind(Date.now() - RUNNER_SOCKET_STALE_MS)
+    .bind(Date.now() - RUNNER_PRESENCE_STALE_MS)
     .run();
   const namespaces = await env.DB.prepare(
     `SELECT namespace_id, MIN(created_at) AS oldest FROM (
@@ -181,6 +184,7 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
   // Runners whose accepted offer is being committed; their reports must not move the claim snapshot.
   private readonly committing = new Set<string>();
   private rotation = 0;
+  private readonly polledAt = new Map<string, number>();
   // The kit digest is a deploy-time variable, so it is fixed for the life of this instance.
   private runnerKit?: Promise<RunnerKit | null>;
 
@@ -203,6 +207,7 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
         PRIMARY KEY (job_kind, job_id, runner_id)
       );
     `);
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
   private get logger() {
@@ -290,6 +295,14 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
       reason: error instanceof Error ? error.message : "unknown",
     });
     if (state) await this.socketGone(state.runnerId);
+  }
+
+  // Idle brokers answer the auto-response ping without waking this object, so the answer time counts as a sign of life.
+  private lastSign(ws: WebSocket, state: SocketState): number {
+    return Math.max(
+      state.ready ? state.reportedAt : state.windowStart,
+      this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0
+    );
   }
 
   private socketState(ws: WebSocket): SocketState | null {
@@ -601,8 +614,7 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
     for (const socket of this.openSockets()) {
       const state = this.socketState(socket);
       if (!state) continue;
-      const lastSign = state.ready ? state.reportedAt : state.windowStart;
-      if (lastSign >= now - RUNNER_SOCKET_STALE_MS) continue;
+      if (this.lastSign(socket, state) >= now - RUNNER_SOCKET_STALE_MS) continue;
       try {
         socket.close(CLOSE_STALE, "stale");
       } catch {
@@ -648,24 +660,21 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
         .map((row) => row.runner_id)
     );
     const sockets = new Map<string, WebSocket>();
+    const stale = new Map<string, WebSocket>();
     for (const socket of this.openSockets()) {
       const state = this.socketState(socket);
       if (
-        state?.ready &&
-        !state.busy &&
-        state.reportedAt >= now - RUNNER_CAPACITY_STALE_MS &&
-        !this.committing.has(state.runnerId) &&
-        !offered.has(state.runnerId)
+        !state?.ready ||
+        state.busy ||
+        this.committing.has(state.runnerId) ||
+        offered.has(state.runnerId)
       )
-        sockets.set(state.runnerId, socket);
+        continue;
+      if (state.reportedAt >= now - RUNNER_CAPACITY_STALE_MS) sockets.set(state.runnerId, socket);
+      else stale.set(state.runnerId, socket);
     }
-    // Stable order rotated across passes so a capped pass does not always favour the same runners.
-    const ordered = [...sockets.keys()].sort();
-    const start = ordered.length ? this.rotation % ordered.length : 0;
-    const rotated = [...ordered.slice(start), ...ordered.slice(0, start)];
-    const idle: IdleRunner[] = [];
-    const page = rotated.slice(0, RUNNER_DISPATCH_MAX_RUNNERS);
-    if (!page.length) return idle;
+    const first = sockets.keys().next().value ?? stale.keys().next().value;
+    if (first === undefined) return [];
     const pending = await this.env.DB.prepare(
       `
       SELECT 1 FROM actions_runners r WHERE r.id=? AND (
@@ -675,9 +684,22 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
           JOIN repositories p ON p.id=c.repository_id WHERE j.status='queued' AND p.namespace_id=r.namespace_id)
       )`
     )
-      .bind(page[0])
+      .bind(first)
       .first();
-    if (!pending) return idle;
+    if (!pending) return [];
+    // Idle brokers report rarely; their capacity is requested only while a job waits.
+    for (const [runnerId, socket] of [...stale].slice(0, RUNNER_DISPATCH_MAX_RUNNERS)) {
+      if ((this.polledAt.get(runnerId) ?? 0) > now - RUNNER_POLL_INTERVAL_MS) continue;
+      this.polledAt.set(runnerId, now);
+      this.trySend(socket, { type: "poll" });
+    }
+    // Stable order rotated across passes so a capped pass does not always favour the same runners.
+    const ordered = [...sockets.keys()].sort();
+    const start = ordered.length ? this.rotation % ordered.length : 0;
+    const rotated = [...ordered.slice(start), ...ordered.slice(0, start)];
+    const idle: IdleRunner[] = [];
+    const page = rotated.slice(0, RUNNER_DISPATCH_MAX_RUNNERS);
+    if (!page.length) return idle;
     const usage = await readRunnerUsage(this.env.DB, page, now);
     for (const id of page) {
       const row = await this.loadRunner(id);
@@ -864,8 +886,7 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
     for (const socket of this.openSockets()) {
       const state = this.socketState(socket);
       if (!state) continue;
-      const deadline =
-        (state.ready ? state.reportedAt : state.windowStart) + RUNNER_SOCKET_STALE_MS + 1;
+      const deadline = this.lastSign(socket, state) + RUNNER_SOCKET_STALE_MS + 1;
       stale = stale === null ? deadline : Math.min(stale, deadline);
     }
     const at = next === null ? stale : stale === null ? next : Math.min(next, stale);

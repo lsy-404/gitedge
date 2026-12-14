@@ -71,9 +71,7 @@ function gateway(policy: string | undefined, viewer: Viewer): GatewayEnv {
       fetch: async () =>
         new Response("<html>GitEdge</html>", { headers: { "Content-Type": "text/html" } }),
     },
-    RATE_LIMITER: {
-      getByName: () => ({ consume: async () => ({ allowed: true, retryAfter: 0 }) }),
-    },
+    REQUEST_LIMITER: { limit: async () => ({ success: true }) },
   };
 }
 const privatePaths = [

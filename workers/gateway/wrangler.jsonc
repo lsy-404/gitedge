@@ -43,15 +43,13 @@
       "service": "gitedge-mcp"
     }
   ],
-  "durable_objects": {
-    "bindings": [
-      {
-        "name": "RATE_LIMITER",
-        "class_name": "SharedRateLimitDurableObject",
-        "script_name": "gitedge-limits"
-      }
-    ]
-  },
+  "ratelimits": [
+    {
+      "name": "REQUEST_LIMITER",
+      "namespace_id": "52710401",
+      "simple": { "limit": 6000, "period": 60 }
+    }
+  ],
   "migrations": [
     {
       "tag": "v1",
