@@ -987,7 +987,7 @@ export const api = {
     }),
   security: () => request<SecuritySummary>("/api/auth/security"),
   reauthenticate: (input: ReauthInput) =>
-    request<{ recentAuthAt: number; expiresAt: number }>("/api/auth/reauth", {
+    request<{ expiresAt: number }>("/api/auth/reauth", {
       method: "POST",
       body: JSON.stringify(input),
     }),
@@ -1058,7 +1058,7 @@ export const api = {
     providerId: string,
     input: { requestId: string; ticket: string; nonce: string }
   ) =>
-    request<{ recentAuthAt: number }>(
+    request<{ expiresAt: number }>(
       `/api/auth/sso/${encodeURIComponent(providerId)}/step-up-complete`,
       { method: "POST", body: JSON.stringify(input) }
     ),

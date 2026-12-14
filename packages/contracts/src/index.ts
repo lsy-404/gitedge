@@ -71,11 +71,11 @@ export const TrustedUserSchema = z
     agentSession: AgentSessionIdentitySchema.optional(),
     token: AccessTokenIdentitySchema.optional(),
     job: ActionJobIdentitySchema.optional(),
-    recentAuthAt: z
+    recentAuthUntil: z
       .number()
       .optional()
       .describe(
-        "Epoch milliseconds of the session's latest password or second-factor confirmation."
+        "Epoch milliseconds until which the session's latest identity confirmation unlocks sensitive actions."
       ),
   })
   .readonly();

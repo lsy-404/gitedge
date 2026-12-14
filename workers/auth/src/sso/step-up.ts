@@ -1,5 +1,9 @@
 import { z } from "zod";
 import type { TrustedUser } from "../../../../packages/contracts/src/index";
+import {
+  RECENT_AUTH_MAX_MS,
+  RECENT_AUTH_WINDOW_MS,
+} from "../../../../packages/contracts/src/security";
 import { createLogger } from "../../../../src/worker/common/logger";
 import { readTextLimited } from "../../../../src/worker/common/readText";
 import { dataResponse, errorResponse } from "../../../../src/worker/common/http";
@@ -13,7 +17,18 @@ const startedSchema = z.object({
   requestId: z.string().min(1).max(128),
   authorizationUrl: z.string().url(),
 });
-const proofSchema = z.object({ service: z.string(), subject: z.string(), purpose: z.string() });
+// The provider preselects this duration and lets the user choose a single use or another preset instead.
+const DEFAULT_RELEASE_SECONDS = 3 * 3600;
+const proofSchema = z.object({
+  service: z.string(),
+  subject: z.string(),
+  purpose: z.string(),
+  verifiedAt: z.number().int().positive(),
+  release: z.discriminatedUnion("mode", [
+    z.object({ mode: z.literal("once") }),
+    z.object({ mode: z.literal("session"), ttlSeconds: z.number().int().positive() }),
+  ]),
+});
 const completeSchema = z
   .object({
     requestId: z.string().min(1).max(128),
@@ -70,7 +85,7 @@ export async function startStepUp(
       title: "Confirm a sensitive GitEdge action",
       details: [],
       keyContexts: [],
-      release: { mode: "once" },
+      release: { mode: "session", ttlSeconds: DEFAULT_RELEASE_SECONDS, scope: "service" },
       sessionBinding: await sessionBinding(request),
       nonce,
       callbackUrl: `${origin}/reauth/complete`,
@@ -133,15 +148,20 @@ export async function completeStepUp(
   )
     return errorResponse(409, "sso_step_up_invalid", "The verification was not accepted.");
   const now = Date.now();
+  const release = proof.data.release;
+  const expiresAt =
+    release.mode === "session"
+      ? Math.min(proof.data.verifiedAt + release.ttlSeconds * 1000, now + RECENT_AUTH_MAX_MS)
+      : now + RECENT_AUTH_WINDOW_MS;
   const updated = await env.DB.prepare(
-    "UPDATE auth_sessions SET recent_auth_at = ? WHERE token_hash = ? AND user_id = ? AND expires_at > ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NULL) RETURNING token_hash"
+    "UPDATE auth_sessions SET recent_auth_until = ? WHERE token_hash = ? AND user_id = ? AND expires_at > ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NULL) RETURNING token_hash"
   )
-    .bind(now, await hashToken(readCookie(request) ?? ""), user.id, now, user.id)
+    .bind(expiresAt, await hashToken(readCookie(request) ?? ""), user.id, now, user.id)
     .first<{ token_hash: string }>();
   if (!updated) return errorResponse(401, "unauthorized", "The browser session has ended.");
   createLogger(env.LOG_LEVEL, { service: "sso" }).info("sso:stepped-up", {
     providerId: provider.id,
     userId: user.id,
   });
-  return dataResponse({ recentAuthAt: now });
+  return dataResponse({ expiresAt });
 }

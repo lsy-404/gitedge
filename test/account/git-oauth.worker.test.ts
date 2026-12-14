@@ -14,7 +14,7 @@ const user = {
   id: "oauth-user",
   identifier: "oauth-user",
   groupKey: "free",
-  recentAuthAt: Date.now(),
+  recentAuthUntil: Date.now() + 600_000,
 };
 const verifier = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~";
 let params: Record<string, string>;

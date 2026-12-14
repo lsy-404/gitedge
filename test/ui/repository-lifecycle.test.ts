@@ -84,9 +84,7 @@ describe("RepositoryDangerActions", () => {
       secondFactorEnabled: false,
       recentAuth: { valid: false, expiresAt: null, methods: ["password"], sso: [] },
     });
-    const reauthenticate = vi
-      .spyOn(api, "reauthenticate")
-      .mockResolvedValue({ recentAuthAt: 1, expiresAt: 2 });
+    const reauthenticate = vi.spyOn(api, "reauthenticate").mockResolvedValue({ expiresAt: 2 });
     const remove = vi
       .spyOn(api, "deleteRepository")
       .mockRejectedValueOnce(new ApiError(403, "Confirm your identity.", "reauth_required"))

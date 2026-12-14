@@ -51,7 +51,7 @@ export function readTrustedUser(request: Request): TrustedUser | null {
       ...(agentSession?.success ? { agentSession: agentSession.data } : {}),
       ...(token?.success ? { token: token.data } : {}),
       ...(job?.success ? { job: job.data } : {}),
-      ...(human && recent !== undefined ? { recentAuthAt: recent } : {}),
+      ...(human && recent !== undefined ? { recentAuthUntil: recent } : {}),
     };
   } catch {
     return null;
@@ -72,8 +72,8 @@ export function trustedHeaders(user?: TrustedUser): Headers {
     headers.set("X-GitEdge-User-Id", user.id);
     headers.set("X-GitEdge-User-Name", user.identifier);
     headers.set("X-GitEdge-User-Group", user.groupKey);
-    if (user.recentAuthAt !== undefined && !user.agentSession && !user.token)
-      headers.set(RECENT_AUTH_HEADER, String(user.recentAuthAt));
+    if (user.recentAuthUntil !== undefined && !user.agentSession && !user.token)
+      headers.set(RECENT_AUTH_HEADER, String(user.recentAuthUntil));
     if (user.agentSession)
       headers.set("X-GitEdge-Agent-Session", JSON.stringify(user.agentSession));
     if (user.token) headers.set("X-GitEdge-Access-Token", JSON.stringify(user.token));

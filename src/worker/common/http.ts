@@ -25,7 +25,7 @@ export function quotaExceededResponse(message: string, quota: QuotaDetail): Resp
 }
 
 /** Refuses a sensitive action unless the browser session confirmed its identity recently. */
-export function requireRecentAuth(user: { readonly recentAuthAt?: number }): Response | null {
-  if (hasRecentAuth(user.recentAuthAt)) return null;
+export function requireRecentAuth(user: { readonly recentAuthUntil?: number }): Response | null {
+  if (hasRecentAuth(user.recentAuthUntil)) return null;
   return errorResponse(403, "reauth_required", "Confirm your identity to continue.");
 }

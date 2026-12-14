@@ -17,20 +17,25 @@ describe("recent authentication claim", () => {
   });
 
   it("travels to downstream services as a trusted header", () => {
-    const user = { id: "u1", identifier: "ada", groupKey: "free", recentAuthAt: 1_700_000_000_000 };
+    const user = {
+      id: "u1",
+      identifier: "ada",
+      groupKey: "free",
+      recentAuthUntil: 1_700_000_000_000,
+    };
     const request = new Request("https://forge.internal/x", { headers: trustedHeaders(user) });
     expect(readTrustedUser(request)).toEqual(user);
     const without = new Request("https://forge.internal/x", {
       headers: trustedHeaders({ id: "u1", identifier: "ada", groupKey: "free" }),
     });
-    expect(readTrustedUser(without)?.recentAuthAt).toBeUndefined();
+    expect(readTrustedUser(without)?.recentAuthUntil).toBeUndefined();
   });
 
   it("ignores malformed values", () => {
     const headers = trustedHeaders({ id: "u1", identifier: "ada", groupKey: "free" });
     headers.set("X-GitEdge-Recent-Auth", "not-a-number");
     expect(
-      readTrustedUser(new Request("https://forge.internal/x", { headers }))?.recentAuthAt
+      readTrustedUser(new Request("https://forge.internal/x", { headers }))?.recentAuthUntil
     ).toBeUndefined();
   });
 
@@ -44,13 +49,15 @@ describe("recent authentication claim", () => {
       permission: "write" as const,
     };
     const user = { id: "u1", identifier: "ada", groupKey: "free", agentSession };
-    expect(trustedHeaders({ ...user, recentAuthAt: Date.now() }).has("X-GitEdge-Recent-Auth")).toBe(
-      false
-    );
+    expect(
+      trustedHeaders({ ...user, recentAuthUntil: Date.now() + 600_000 }).has(
+        "X-GitEdge-Recent-Auth"
+      )
+    ).toBe(false);
     const headers = trustedHeaders(user);
     headers.set("X-GitEdge-Recent-Auth", String(Date.now()));
     const read = readTrustedUser(new Request("https://forge.internal/x", { headers }));
     expect(read?.agentSession?.id).toBe("s1");
-    expect(read?.recentAuthAt).toBeUndefined();
+    expect(read?.recentAuthUntil).toBeUndefined();
   });
 });

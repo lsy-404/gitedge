@@ -21,6 +21,7 @@ import {
 import { z } from "zod";
 import { waitUntil } from "cloudflare:workers";
 import { type TrustedUser } from "../../../../packages/contracts/src/index";
+import { hasRecentAuth } from "../../../../packages/contracts/src/security";
 import { dataResponse, errorResponse } from "../../../../src/worker/common/http";
 import { createLogger } from "../../../../src/worker/common/logger";
 import {
@@ -431,11 +432,7 @@ function signingObjectKey(
 function recentHumanError(user: TrustedUser): Response | null {
   if (user.job || user.agentSession || user.token)
     return errorResponse(403, "forbidden", "An account owner session is required.");
-  if (
-    !Number.isSafeInteger(user.recentAuthAt) ||
-    user.recentAuthAt! > Date.now() ||
-    Date.now() - user.recentAuthAt! > 10 * 60_000
-  )
+  if (!hasRecentAuth(user.recentAuthUntil))
     return errorResponse(403, "reauth_required", "Confirm your identity to continue.");
   return null;
 }

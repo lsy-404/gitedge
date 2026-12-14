@@ -104,8 +104,8 @@ describe("account export", () => {
     const response = await authCall(alice, "/account/export");
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({ error: { code: "reauth_required" } });
-    await env.DB.prepare("UPDATE auth_sessions SET recent_auth_at = ? WHERE user_id = ?")
-      .bind(Date.now(), alice.id)
+    await env.DB.prepare("UPDATE auth_sessions SET recent_auth_until = ? WHERE user_id = ?")
+      .bind(Date.now() + 600_000, alice.id)
       .run();
   });
 

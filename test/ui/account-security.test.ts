@@ -176,7 +176,7 @@ describe("account security settings", () => {
     vi.spyOn(api, "security").mockResolvedValueOnce(locked).mockResolvedValue(summary());
     const reauth = vi
       .spyOn(api, "reauthenticate")
-      .mockResolvedValue({ recentAuthAt: Date.now(), expiresAt: Date.now() + 600_000 });
+      .mockResolvedValue({ expiresAt: Date.now() + 600_000 });
     const mounted = await mountAt("/_verify/security-a", "/_verify/security-a", () =>
       h(AccountSecuritySettings)
     );

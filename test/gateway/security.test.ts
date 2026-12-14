@@ -208,7 +208,7 @@ describe("Gateway recent-authentication claim", () => {
       environment({
         AUTH: service(() =>
           Response.json({
-            data: { id: "u1", identifier: "ada", groupKey: "free", recentAuthAt: 1234567890 },
+            data: { id: "u1", identifier: "ada", groupKey: "free", recentAuthUntil: 1234567890 },
           })
         ),
         FORGE: service((request) => {

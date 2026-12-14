@@ -1,5 +1,6 @@
 import { rememberBrowserLogin } from "../browser-accounts";
 import type { SsoProviderSummary, TrustedUser } from "../../../../packages/contracts/src/index";
+import { RECENT_AUTH_WINDOW_MS } from "../../../../packages/contracts/src/security";
 import { createLogger } from "../../../../src/worker/common/logger";
 import { readTextLimited } from "../../../../src/worker/common/readText";
 import { createToken, hashToken, issueSession, createSessionCookie, readCookie } from "../session";
@@ -162,9 +163,9 @@ async function finishReauth(
     return redirect(flow.return_to, "reauth_mismatch");
   const now = Date.now();
   const updated = await env.DB.prepare(
-    "UPDATE auth_sessions SET recent_auth_at = ? WHERE token_hash = ? AND user_id = ? AND expires_at > ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NULL) RETURNING token_hash"
+    "UPDATE auth_sessions SET recent_auth_until = ? WHERE token_hash = ? AND user_id = ? AND expires_at > ? AND EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NULL) RETURNING token_hash"
   )
-    .bind(now, flow.session_hash, flow.user_id, now, flow.user_id)
+    .bind(now + RECENT_AUTH_WINDOW_MS, flow.session_hash, flow.user_id, now, flow.user_id)
     .first<{ token_hash: string }>();
   if (!updated) return redirect(flow.return_to, "expired");
   createLogger(env.LOG_LEVEL, { service: "sso" }).info("sso:reauthenticated", {

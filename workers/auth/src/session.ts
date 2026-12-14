@@ -1,5 +1,6 @@
 import { bytesToBase64 } from "../../../src/worker/common/encoding";
 import { expireUserAccessBan } from "./access-bans";
+import { RECENT_AUTH_WINDOW_MS } from "../../../packages/contracts/src/security";
 const SESSION_COOKIE = "gitedge_session";
 export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
 export function createSessionCookie(token: string, maxAge: number): string {
@@ -25,9 +26,16 @@ export async function issueSession(
   const now = Date.now();
   await expireUserAccessBan(env, userId, now);
   const inserted = await env.DB.prepare(
-    "INSERT INTO auth_sessions (id, token_hash, user_id, expires_at, created_at, recent_auth_at) SELECT ?, ?, id, ?, ?, ? FROM users WHERE id = ? AND disabled_at IS NULL"
+    "INSERT INTO auth_sessions (id, token_hash, user_id, expires_at, created_at, recent_auth_until) SELECT ?, ?, id, ?, ?, ? FROM users WHERE id = ? AND disabled_at IS NULL"
   )
-    .bind(id, await hashToken(token), now + SESSION_MAX_AGE_SECONDS * 1000, now, now, userId)
+    .bind(
+      id,
+      await hashToken(token),
+      now + SESSION_MAX_AGE_SECONDS * 1000,
+      now,
+      now + RECENT_AUTH_WINDOW_MS,
+      userId
+    )
     .run();
   return inserted.meta.changes === 1 ? token : null;
 }

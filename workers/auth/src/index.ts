@@ -82,7 +82,7 @@ type SessionWithExternalIdentityRow = SessionRow & {
   provider_login: string | null;
   avatar_url: string | null;
   profile_url: string | null;
-  recent_auth_at?: number;
+  recent_auth_until?: number;
   is_site_admin: number;
 };
 type ExternalIdentitySummary = {
@@ -355,7 +355,7 @@ export async function session(
       error: { code: "unauthorized", message: "Authentication is required." },
     };
   const row = await env.DB.prepare(
-    "SELECT users.id, users.identifier, users.group_key, external_identities.provider, external_identities.provider_login, external_identities.avatar_url, external_identities.profile_url, auth_sessions.recent_auth_at, users.is_site_admin FROM auth_sessions JOIN users ON users.id = auth_sessions.user_id LEFT JOIN external_identities ON external_identities.user_id = users.id AND external_identities.provider = 'github' WHERE auth_sessions.token_hash = ? AND auth_sessions.expires_at > ? AND users.disabled_at IS NULL"
+    "SELECT users.id, users.identifier, users.group_key, external_identities.provider, external_identities.provider_login, external_identities.avatar_url, external_identities.profile_url, auth_sessions.recent_auth_until, users.is_site_admin FROM auth_sessions JOIN users ON users.id = auth_sessions.user_id LEFT JOIN external_identities ON external_identities.user_id = users.id AND external_identities.provider = 'github' WHERE auth_sessions.token_hash = ? AND auth_sessions.expires_at > ? AND users.disabled_at IS NULL"
   )
     .bind(await hashToken(token), Date.now())
     .first<SessionWithExternalIdentityRow>();
@@ -373,7 +373,7 @@ export async function session(
       identifier: row.identifier,
       groupKey: row.group_key,
       ...(externalIdentity ? { externalIdentity } : {}),
-      ...(row.recent_auth_at ? { recentAuthAt: row.recent_auth_at } : {}),
+      ...(row.recent_auth_until ? { recentAuthUntil: row.recent_auth_until } : {}),
       ...(isSiteAdmin(env, row.identifier, row.is_site_admin === 1) ? { siteAdmin: true } : {}),
     },
   };

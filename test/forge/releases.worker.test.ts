@@ -244,7 +244,7 @@ describe("release authorization", () => {
     expect(await refused.json()).toMatchObject({ error: { code: "reauth_required" } });
     const confirmed = await call(`/repositories/${repositoryId}/releases/${release.id}`, "DELETE", {
       actor: "owner",
-      headers: { "X-GitEdge-Recent-Auth": String(Date.now()) },
+      headers: { "X-GitEdge-Recent-Auth": String(Date.now() + 600_000) },
     });
     expect(confirmed.status).toBe(200);
   });
@@ -371,7 +371,7 @@ describe("release records and tags", () => {
       body: { title: "Seven" },
     });
     await call(`/repositories/${repositoryId}/releases/${release.id}`, "DELETE", {
-      headers: { "X-GitEdge-Recent-Auth": String(Date.now()) },
+      headers: { "X-GitEdge-Recent-Auth": String(Date.now() + 600_000) },
     });
     expect(events.map((event) => event.type)).toEqual([
       "release.published",
@@ -501,7 +501,7 @@ describe("release assets", () => {
       .object({ data: z.object({ id: z.string() }) })
       .parse(await (await upload(release.id, "gone.bin", "x")).json()).data;
     await call(`/repositories/${repositoryId}/releases/${release.id}`, "DELETE", {
-      headers: { "X-GitEdge-Recent-Auth": String(Date.now()) },
+      headers: { "X-GitEdge-Recent-Auth": String(Date.now() + 600_000) },
     });
     expect(await env.RELEASE_ASSETS.get(`${repositoryId}/${asset.id}`)).toBeNull();
   });

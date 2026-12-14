@@ -42,7 +42,7 @@ function trusted(person: Person): TrustedUser {
     id: person.id,
     identifier: person.identifier,
     groupKey: person.groupKey,
-    recentAuthAt: Date.now(),
+    recentAuthUntil: Date.now() + 600_000,
   };
 }
 

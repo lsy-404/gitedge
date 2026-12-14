@@ -117,7 +117,9 @@ async function call(
   options: { fresh?: boolean; env?: Partial<typeof forgeEnv> } = {}
 ): Promise<Response> {
   const user =
-    options.fresh === false ? people[person] : { ...people[person], recentAuthAt: Date.now() };
+    options.fresh === false
+      ? people[person]
+      : { ...people[person], recentAuthUntil: Date.now() + 600_000 };
   const headers = trustedHeaders(user);
   headers.set("Content-Type", "application/json");
   return forge.fetch(

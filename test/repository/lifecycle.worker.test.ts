@@ -60,10 +60,10 @@ async function call(
   method = "GET",
   user: UserKey | null = "owner",
   body?: unknown,
-  recentAuthAt: number | null = Date.now()
+  recentAuthUntil: number | null = Date.now() + 600_000
 ) {
   const headers = trustedHeaders(
-    user ? { ...users[user], ...(recentAuthAt === null ? {} : { recentAuthAt }) } : undefined
+    user ? { ...users[user], ...(recentAuthUntil === null ? {} : { recentAuthUntil }) } : undefined
   );
   headers.set("Content-Type", "application/json");
   return forge.fetch(

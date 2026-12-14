@@ -2,7 +2,6 @@ import { env } from "cloudflare:workers";
 import { Secret, TOTP } from "otpauth";
 import auth from "../../workers/auth/src/index";
 import forge from "../../workers/forge/src/index";
-import { RECENT_AUTH_WINDOW_MS } from "../../packages/contracts/src/index";
 import { trustedHeaders } from "../../packages/contracts/src/trust";
 import { bytesToBase64 } from "../../src/worker/common/encoding";
 import { issueSession } from "../../workers/auth/src/session";
@@ -93,7 +92,7 @@ export function forgeCall(
   path: string,
   method = "GET",
   body?: unknown,
-  recentAuthAt: number | null = Date.now()
+  recentAuthUntil: number | null = Date.now() + 600_000
 ): Promise<Response> {
   const headers = trustedHeaders(
     person
@@ -101,7 +100,7 @@ export function forgeCall(
           id: person.id,
           identifier: person.identifier,
           groupKey: person.groupKey,
-          ...(recentAuthAt === null ? {} : { recentAuthAt }),
+          ...(recentAuthUntil === null ? {} : { recentAuthUntil }),
         }
       : undefined
   );
@@ -121,8 +120,8 @@ export async function data<T>(response: Response): Promise<T> {
 }
 
 export async function expireRecentAuth(person: Person): Promise<void> {
-  await env.DB.prepare("UPDATE auth_sessions SET recent_auth_at = ? WHERE user_id = ?")
-    .bind(Date.now() - RECENT_AUTH_WINDOW_MS - 1000, person.id)
+  await env.DB.prepare("UPDATE auth_sessions SET recent_auth_until = ? WHERE user_id = ?")
+    .bind(Date.now() - 1000, person.id)
     .run();
 }
 

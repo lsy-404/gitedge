@@ -52,7 +52,7 @@ function call(person: Person | null, path: string, method = "GET", body?: unknow
           id: person.id,
           identifier: person.identifier,
           groupKey: person.groupKey,
-          recentAuthAt: Date.now(),
+          recentAuthUntil: Date.now() + 600_000,
         }
       : undefined
   );

@@ -6,15 +6,19 @@ import type {
   RegistrationResponseJSON,
 } from "@simplewebauthn/server";
 
-/** How long a successful re-authentication keeps sensitive account actions unlocked. */
+/** How long a password, second-factor or provider sign-in confirmation keeps sensitive actions unlocked. */
 export const RECENT_AUTH_WINDOW_MS = 10 * 60 * 1000;
+/** Longest confirmation a provider step-up may grant. */
+export const RECENT_AUTH_MAX_MS = 7 * 24 * 60 * 60 * 1000;
 export const RECOVERY_CODE_COUNT = 10;
 export const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
 export const EMAIL_VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
 
-export function hasRecentAuth(recentAuthAt: number | undefined, now = Date.now()): boolean {
+export function hasRecentAuth(recentAuthUntil: number | undefined, now = Date.now()): boolean {
   return (
-    recentAuthAt !== undefined && recentAuthAt <= now && now - recentAuthAt < RECENT_AUTH_WINDOW_MS
+    recentAuthUntil !== undefined &&
+    recentAuthUntil > now &&
+    recentAuthUntil - now <= RECENT_AUTH_MAX_MS
   );
 }
 

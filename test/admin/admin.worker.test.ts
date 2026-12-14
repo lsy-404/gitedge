@@ -146,8 +146,8 @@ describe("site administrator access", () => {
       error: { code: "reauth_required" },
     });
     expect((await authCall(root, "/admin/users")).status).toBe(200);
-    await env.DB.prepare("UPDATE auth_sessions SET recent_auth_at = ? WHERE user_id = ?")
-      .bind(Date.now(), root.id)
+    await env.DB.prepare("UPDATE auth_sessions SET recent_auth_until = ? WHERE user_id = ?")
+      .bind(Date.now() + 600_000, root.id)
       .run();
     expect(
       (

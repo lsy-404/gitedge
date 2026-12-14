@@ -317,8 +317,8 @@ describe("personal access token lifecycle", () => {
 
   it("requires a recent identity confirmation to create a token", async () => {
     const cookie = await cookieFor("alice-id");
-    await env.DB.prepare("UPDATE auth_sessions SET recent_auth_at = ? WHERE token_hash = ?")
-      .bind(Date.now() - 11 * 60 * 1000, await hashToken(cookie.slice("gitedge_session=".length)))
+    await env.DB.prepare("UPDATE auth_sessions SET recent_auth_until = ? WHERE token_hash = ?")
+      .bind(Date.now() - 60 * 1000, await hashToken(cookie.slice("gitedge_session=".length)))
       .run();
     const stale = await account("/access-tokens", "POST", cookie, {
       name: "stale",

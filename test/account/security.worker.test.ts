@@ -115,8 +115,8 @@ async function resetTotpCounter(account: Account): Promise<void> {
 }
 
 async function expireSudo(account: Account): Promise<void> {
-  await env.DB.prepare("UPDATE auth_sessions SET recent_auth_at = ? WHERE user_id = ?")
-    .bind(Date.now() - RECENT_AUTH_WINDOW_MS - 1000, account.id)
+  await env.DB.prepare("UPDATE auth_sessions SET recent_auth_until = ? WHERE user_id = ?")
+    .bind(Date.now() - 1000, account.id)
     .run();
 }
 
@@ -426,19 +426,20 @@ describe("re-authentication window", () => {
     const { secret } = await enableTotp(account);
     await expireSudo(account);
     expect(
-      (await data<{ recentAuthAt?: number }>(await call("/session", "GET", account.cookie)))
-        .recentAuthAt
-    ).toBeLessThan(Date.now() - RECENT_AUTH_WINDOW_MS);
+      (await data<{ recentAuthUntil?: number }>(await call("/session", "GET", account.cookie)))
+        .recentAuthUntil
+    ).toBeLessThan(Date.now());
     await resetTotpCounter(account);
     const confirmed = await call("/reauth", "POST", account.cookie, {
       method: "totp",
       code: totpFor(secret),
     });
     expect(confirmed.status).toBe(200);
-    const session = await data<{ recentAuthAt: number }>(
+    const session = await data<{ recentAuthUntil: number }>(
       await call("/session", "GET", account.cookie)
     );
-    expect(Date.now() - session.recentAuthAt).toBeLessThan(RECENT_AUTH_WINDOW_MS);
+    expect(session.recentAuthUntil - Date.now()).toBeGreaterThan(0);
+    expect(session.recentAuthUntil - Date.now()).toBeLessThanOrEqual(RECENT_AUTH_WINDOW_MS);
   });
 
   it("changes the password and keeps only the current session", async () => {

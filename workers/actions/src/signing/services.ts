@@ -33,6 +33,7 @@ import {
 } from "../../../../packages/contracts/signing-native.mjs";
 import type { TrustedUser } from "../../../../packages/contracts/src/index";
 import { trustedHeaders } from "../../../../packages/contracts/src/index";
+import { hasRecentAuth } from "../../../../packages/contracts/src/security";
 import { parseDocument } from "yaml";
 import { z } from "zod";
 import type {
@@ -699,12 +700,7 @@ export async function listApprovedProfiles(env: SigningEnv, ownerId: string, rep
 }
 
 function assertRecentAuth(user: TrustedUser): void {
-  if (
-    !user.recentAuthAt ||
-    user.recentAuthAt > Date.now() ||
-    Date.now() - user.recentAuthAt > 10 * 60_000
-  )
-    throw new Error("recent_auth_required");
+  if (!hasRecentAuth(user.recentAuthUntil)) throw new Error("recent_auth_required");
 }
 
 /** Reads a validated single-job signing workflow from the Runner repository at an exact blob. */

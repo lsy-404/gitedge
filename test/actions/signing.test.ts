@@ -411,7 +411,7 @@ describe("native signing admission", () => {
     const stale = await handleSigningRoute(
       request(),
       test.env,
-      { ...owner, recentAuthAt: Date.now() - 660_000 },
+      { ...owner, recentAuthUntil: Date.now() - 60_000 },
       test.hooks(true)
     );
     expect(stale.status).toBe(403);
@@ -421,7 +421,7 @@ describe("native signing admission", () => {
       test.env,
       {
         ...owner,
-        recentAuthAt: Date.now(),
+        recentAuthUntil: Date.now() + 600_000,
         token: { scopes: ["repo:write"], repositoryIds: ["runner-repo"] },
       } as TrustedUser,
       test.hooks(true)
@@ -838,7 +838,7 @@ describe("native signing admission", () => {
     } as unknown as SigningEnv;
     const approved = await saveApprovedProfile(
       env,
-      { ...owner, recentAuthAt: Date.now() },
+      { ...owner, recentAuthUntil: Date.now() + 600_000 },
       "runner-repo",
       "desktop-release"
     );
@@ -847,7 +847,7 @@ describe("native signing admission", () => {
     });
     await saveApprovedProfile(
       env,
-      { ...owner, recentAuthAt: Date.now() },
+      { ...owner, recentAuthUntil: Date.now() + 600_000 },
       "runner-repo",
       "desktop-release"
     );

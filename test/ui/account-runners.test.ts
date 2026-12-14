@@ -316,7 +316,6 @@ describe("AccountRunners", () => {
       recentAuth: { valid: false, expiresAt: null, methods: ["password"], sso: [] },
     });
     vi.spyOn(api, "reauthenticate").mockResolvedValue({
-      recentAuthAt: Date.now(),
       expiresAt: Date.now() + 600_000,
     });
 
@@ -377,7 +376,6 @@ describe("AccountRunners", () => {
       recentAuth: { valid: false, expiresAt: null, methods: ["password"], sso: [] },
     });
     const reauthenticate = vi.spyOn(api, "reauthenticate").mockResolvedValue({
-      recentAuthAt: Date.now(),
       expiresAt: Date.now() + 600_000,
     });
     const mounted = await mountAt("/_verify/signing-reauth", "/_verify/signing-reauth", () =>

@@ -117,8 +117,8 @@ async function summary(env: SecurityEnv, session: HumanSession): Promise<Securit
     reauthProviders(env, userId),
   ]);
   const passwordEnabled = account?.passwordEnabled === 1;
-  const recentAt = session.user.recentAuthAt;
-  const valid = hasRecentAuth(recentAt);
+  const recentUntil = session.user.recentAuthUntil;
+  const valid = hasRecentAuth(recentUntil);
   return {
     passwordEnabled,
     email: email ? { address: email.email, verified: email.verifiedAt !== null } : null,
@@ -129,7 +129,7 @@ async function summary(env: SecurityEnv, session: HumanSession): Promise<Securit
     secondFactorEnabled: methods.length > 0,
     recentAuth: {
       valid,
-      expiresAt: valid && recentAt !== undefined ? recentAt + RECENT_AUTH_WINDOW_MS : null,
+      expiresAt: valid && recentUntil !== undefined ? recentUntil : null,
       methods: [...(passwordEnabled ? (["password"] as const) : []), ...methods],
       sso,
     },
@@ -170,15 +170,15 @@ async function reauthenticate(
     );
   }
   if (!accepted) return rejected;
-  const now = Date.now();
-  await env.DB.prepare("UPDATE auth_sessions SET recent_auth_at = ? WHERE token_hash = ?")
-    .bind(now, session.tokenHash)
+  const expiresAt = Date.now() + RECENT_AUTH_WINDOW_MS;
+  await env.DB.prepare("UPDATE auth_sessions SET recent_auth_until = ? WHERE token_hash = ?")
+    .bind(expiresAt, session.tokenHash)
     .run();
   createLogger(env.LOG_LEVEL, { service: "auth" }).info("account:reauthenticated", {
     userId: session.user.id,
     method: body.method,
   });
-  return dataResponse({ recentAuthAt: now, expiresAt: now + RECENT_AUTH_WINDOW_MS });
+  return dataResponse({ expiresAt });
 }
 
 async function reauthPasskeyOptions(env: SecurityEnv, request: Request, session: HumanSession) {
