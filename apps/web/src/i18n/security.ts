@@ -46,7 +46,9 @@ export const securityMessages = {
     reauthRequired: "确认已过期，请重新验证身份后再试。",
     reauthUnavailable: "此账户没有可用于再次确认的凭证。请退出后重新登录，再进行此操作。",
     reauthSso: "通过 {label} 验证",
-    reauthSsoHint: "将在弹出窗口中完成身份提供方的验证，完成后窗口自动关闭。",
+    reauthSsoDescription: "此操作较为敏感，请再次验证身份。",
+    reauthSsoHint:
+      "将在弹出窗口中完成身份提供方的验证，并可在窗口中选择多长时间内无需重复确认；完成后窗口自动关闭。",
     reauthPopupBlocked: "浏览器拦截了验证窗口。请允许此站点打开弹出窗口后重试。",
     reauthPopupDone: "身份已确认，可以关闭此窗口。",
     reauthStepUpCancelled: "已取消验证。",
@@ -157,8 +159,9 @@ export const securityMessages = {
     reauthUnavailable:
       "This account has no credential that can confirm your identity. Sign out and sign in again, then retry.",
     reauthSso: "Verify with {label}",
+    reauthSsoDescription: "This is a sensitive area. Verify again.",
     reauthSsoHint:
-      "A window opens for verification at the identity provider; it closes when you finish.",
+      "A window opens for verification at the identity provider, where you choose how long you will not be asked again; it closes when you finish.",
     reauthPopupBlocked:
       "The browser blocked the verification window. Allow pop-ups for this site and retry.",
     reauthPopupDone: "Identity confirmed. You can close this window.",

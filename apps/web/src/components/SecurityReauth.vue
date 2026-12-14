@@ -208,7 +208,7 @@ async function submit(): Promise<void> {
       </div>
     </form>
     <div v-if="ssoProviders.length" class="box-form form-stack">
-      <p v-if="!available.length" class="muted">{{ t("reauthDescription") }}</p>
+      <p v-if="!available.length" class="muted">{{ t("reauthSsoDescription") }}</p>
       <p class="muted">{{ t("reauthSsoHint") }}</p>
       <NoticeBar v-if="ssoError" intent="error">{{ ssoError }}</NoticeBar>
       <div class="form-actions">
