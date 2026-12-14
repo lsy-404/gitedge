@@ -13,7 +13,11 @@ import {
 } from "../../../packages/contracts/src/index";
 import { auditActor, recordAudit } from "../../../src/worker/common/audit";
 import { randomHex } from "../../../src/worker/common/encoding";
-import { githubLastSyncedRef, githubLastSyncedRefs } from "../../../src/worker/common/github-sync";
+import {
+  githubLastSyncedRef,
+  githubLastSyncedRefs,
+  githubMirrorsRef,
+} from "../../../src/worker/common/github-sync";
 import { dataResponse, errorResponse, requireRecentAuth } from "../../../src/worker/common/http";
 import { createLogger } from "../../../src/worker/common/logger";
 import { readJsonLimited, readTextLimited } from "../../../src/worker/common/readText";
@@ -671,7 +675,7 @@ async function githubRefPlans(
   const local = new Map(localRefs.map((ref) => [ref.ref, ref.oid]));
   const remote = new Map(remoteRefs.map((ref) => [ref.ref, ref.oid]));
   const names = [...new Set([...local.keys(), ...remote.keys()])]
-    .filter((ref) => !ref.startsWith("refs/heads/gitedge/pr/"))
+    .filter((ref) => !ref.startsWith("refs/heads/gitedge/pr/") && githubMirrorsRef(ref))
     .sort();
   const baselines = await githubLastSyncedRefs(db, connectionId, names);
   return names.map((ref) => {
@@ -982,7 +986,8 @@ export async function drainGithubSync(env: ForgeEnv, connectionId?: string): Pro
               const input = PushSchema.extend({ before: PushSchema.shape.before.nullable() }).parse(
                 JSON.parse(job.payload)
               );
-              if (!/^refs\/(heads|tags)\//.test(input.ref)) status = "ignored";
+              if (!/^refs\/(heads|tags)\//.test(input.ref) || !githubMirrorsRef(input.ref))
+                status = "ignored";
               else {
                 const linked =
                   job.direction === "inbound"

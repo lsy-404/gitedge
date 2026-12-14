@@ -34,3 +34,8 @@ export async function githubLastSyncedRefs(
     .all<{ ref: string; oid: string }>();
   return new Map(rows.results.map(({ ref, oid }) => [ref, oid]));
 }
+
+/** Release lock tags and the agents branch change constantly and are not mirrored. */
+export function githubMirrorsRef(ref: string): boolean {
+  return ref !== "refs/heads/agents" && !(ref.startsWith("refs/tags/") && ref.endsWith("-lock"));
+}
