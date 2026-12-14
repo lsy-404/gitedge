@@ -1,5 +1,5 @@
-const TOKEN_TTL_SECONDS = 300;
-const REUSE_MARGIN_MS = 60_000;
+const TOKEN_TTL_SECONDS = 86_400;
+const REUSE_MARGIN_MS = 3_600_000;
 const MAX_ENTRIES = 256;
 
 interface CachedToken {
