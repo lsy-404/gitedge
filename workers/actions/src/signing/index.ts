@@ -17,7 +17,6 @@ import {
   type SigningSubmission,
   SigningStageSchema,
   SigningSubmissionSchema,
-  SIGNING_RETENTION_MS,
 } from "../../../../packages/contracts/src/signing";
 import { z } from "zod";
 import { waitUntil } from "cloudflare:workers";
@@ -26,6 +25,13 @@ import { hasRecentAuth } from "../../../../packages/contracts/src/security";
 import { dataResponse, errorResponse } from "../../../../src/worker/common/http";
 import { createLogger } from "../../../../src/worker/common/logger";
 import { SigningCoordinator, coordinator, previousStage } from "./coordinator";
+import {
+  signingArtifactResponse,
+  signingObjectKey,
+  signingOutputAvailable,
+  signingRequestState,
+  signingSharePath,
+} from "./output";
 import type { IosGrantBundles, SigningEnv, SigningExecutionHooks } from "./types";
 import { REMOTE_OPERATIONS, handleRemoteOperation } from "./remote";
 import { handleAppleRemote } from "./apple-remote-signer";
@@ -415,15 +421,6 @@ async function ownedRunnerRepository(env: SigningEnv, userId: string, repository
 async function bodyResponse<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
   if (!response.ok) throw new Error("signing_state_unavailable");
   return schema.parse(await readJsonLimited(response, 131_072));
-}
-
-function signingObjectKey(
-  ownerId: string,
-  repositoryId: string,
-  requestId: string,
-  object: string
-) {
-  return `signing/${ownerId}/${repositoryId}/${requestId}/${object}.zip`;
 }
 
 function recentHumanError(user: TrustedUser): Response | null {
@@ -912,8 +909,16 @@ export async function handleSigningRoute(
       if (user.job || user.token)
         return errorResponse(403, "forbidden", "An account owner session is required.");
       const requests = await coordinator(env, user.id).listRecent(user.id, RECENT_SIGNING_LIMIT);
+      const now = Date.now();
       return dataResponse({
-        requests: requests.slice(0, RECENT_SIGNING_LIMIT),
+        requests: await Promise.all(
+          requests.slice(0, RECENT_SIGNING_LIMIT).map(async (entry) => ({
+            ...entry,
+            share: signingOutputAvailable(entry.request, now)
+              ? await signingSharePath(env, entry.request)
+              : null,
+          }))
+        ),
         truncated: requests.length > RECENT_SIGNING_LIMIT,
       });
     }
@@ -1149,37 +1154,14 @@ export async function handleSigningRoute(
       const repository = await ownedRunnerRepository(env, user.id, repoParam);
       if (!repository || !runnerAccess(user, repository.id, false))
         return errorResponse(404, "not_found", "Signing request was not found.");
-      const response = await coordinator(env, user.id).fetch(
-        new Request(`https://signing.internal/requests/${encodeURIComponent(path[2]!)}`, {
-          headers: { "X-Signing-Owner": user.id, "X-Signing-Repository": repository.id },
-        })
-      );
-      const value = z
-        .object({ request: SigningRequestSchema.optional() })
-        .parse(await readJsonLimited(response, 16_384));
-      const state = value.request;
-      if (
-        !response.ok ||
-        !state ||
-        state.state !== "succeeded" ||
-        !state.outputDigest ||
-        !state.outputSize
-      )
+      const state = await signingRequestState(env, user.id, repository.id, z.uuid().parse(path[2]));
+      if (!state || state.state !== "succeeded" || !state.outputDigest || !state.outputSize)
         return errorResponse(404, "not_found", "Signing output was not found.");
-      if (!state.completedAt || state.completedAt + SIGNING_RETENTION_MS <= Date.now()) {
+      if (!signingOutputAvailable(state)) {
         await coordinator(env, user.id).releaseResult(state.id, user.id, repository.id);
         return errorResponse(410, "gone", "Signing output is no longer available.");
       }
-      const key = signingObjectKey(user.id, repository.id, state.id, state.stage);
-      const object = await env.SIGNING_ARTIFACTS.get(key);
-      if (!object || object.size !== state.outputSize)
-        return errorResponse(410, "gone", "Signing output is no longer available.");
-      const headers = objectHeaders(state.outputDigest, object.size);
-      headers.set(
-        "Content-Disposition",
-        `attachment; filename="${state.profile}-${state.id.slice(0, 8)}.zip"`
-      );
-      return new Response(object.body, { headers });
+      return signingArtifactResponse(env, state);
     }
     return errorResponse(405, "method_not_allowed", "Signing operation is not supported.");
   } catch (error) {

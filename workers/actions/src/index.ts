@@ -65,6 +65,7 @@ import {
   reconcileSigningRequests,
 } from "./signing";
 import { retryPublishDispatches } from "./signing/publish";
+import { handleSharedSigning } from "./signing/output";
 import { enqueueNativeSigningRun } from "./signing-execution";
 import { kickRunnerDispatch } from "./runner-dispatch";
 import { APPLE_REMOTE_SOCKET_ROUTE, handleAppleRemoteSocket } from "./signing/apple-remote-signer";
@@ -1844,6 +1845,8 @@ export default {
         return await runnerMachineRequest(request, env);
       if (APPLE_REMOTE_SOCKET_ROUTE.test(url.pathname))
         return await handleAppleRemoteSocket(request, env);
+      if (url.pathname.startsWith("/signing/shared/"))
+        return await handleSharedSigning(request, env);
       const user = readTrustedUser(request);
       if (url.pathname.startsWith("/signing/"))
         return handleSigningRoute(request, env, user, signingExecutionHooks(env));

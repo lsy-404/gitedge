@@ -334,7 +334,11 @@ async function enforceIpLimit(request: Request, env: GatewayEnv): Promise<Respon
     });
     return Response.json({ error: "Request policy is temporarily unavailable" }, { status: 503 });
   }
-  const decision = await consumeRequestLimit(env.REQUEST_LIMITER, `ip:${rateLimitIpKey(ip)}`, limit);
+  const decision = await consumeRequestLimit(
+    env.REQUEST_LIMITER,
+    `ip:${rateLimitIpKey(ip)}`,
+    limit
+  );
   return rateLimitedResponse(decision);
 }
 
@@ -448,7 +452,9 @@ async function enforceArchiveLimit(
   const key = session.authenticated
     ? `archive:user:${session.id}`
     : `archive:ip:${rateLimitIpKey(request.headers.get("CF-Connecting-IP") || "unknown")}`;
-  return rateLimitedResponse(await consumeRequestLimit(env.REQUEST_LIMITER, key, ARCHIVE_RPM_LIMIT));
+  return rateLimitedResponse(
+    await consumeRequestLimit(env.REQUEST_LIMITER, key, ARCHIVE_RPM_LIMIT)
+  );
 }
 
 async function enforceImportLimit(
@@ -685,6 +691,9 @@ export async function handleGatewayRequest(request: Request, env: GatewayEnv): P
       url.pathname
     ) ||
     /^\/api\/actions\/runner\/signing\/(?:requests\/[0-9a-f-]{36}\/apple-remote(?:\/join)?|apple-remote\/[0-9a-f-]{36}\/[A-Za-z0-9_-]{43})$/.test(
+      url.pathname
+    ) ||
+    /^\/api\/actions\/signing\/shared\/(?:[0-9a-f-]{36}\/){3}[A-Za-z0-9_-]{43}\/(?:file|manifest\.plist)$/.test(
       url.pathname
     )
   ) {

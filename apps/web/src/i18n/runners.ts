@@ -325,7 +325,7 @@ export const runnerMessages = {
     signingIpaFailed: "签名失败。",
     signingIpaCancelled: "签名已取消。",
     signingIpaDownload: "下载结果",
-    signingIpaDownloadHint: "压缩包内含 signed.ipa 与 verification.json。",
+    signingIpaDownloadHint: "「设置 → 代码签名」中可在手机上直接安装，或复制免登录下载链接。",
     signingIpaReset: "签名另一个文件",
     signingIpaProgress: "进度",
   },
@@ -669,7 +669,8 @@ export const runnerMessages = {
     signingIpaFailed: "Signing failed.",
     signingIpaCancelled: "Signing was cancelled.",
     signingIpaDownload: "Download result",
-    signingIpaDownloadHint: "The archive contains signed.ipa and verification.json.",
+    signingIpaDownloadHint:
+      "Settings → Code signing can install it on a phone directly or copy a download link that needs no sign-in.",
     signingIpaReset: "Sign another file",
     signingIpaProgress: "Progress",
   },

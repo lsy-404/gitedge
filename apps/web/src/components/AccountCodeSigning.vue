@@ -30,6 +30,26 @@ const TONES: Record<SigningRequest["state"], BadgeTone> = {
   cancelled: "done",
 };
 
+const copied = ref("");
+let copiedTimer: number | undefined;
+
+const fileUrl = (share: string) => `${window.location.origin}${share}/file`;
+const installUrl = (share: string) =>
+  `itms-services://?action=download-manifest&url=${encodeURIComponent(
+    `${window.location.origin}${share}/manifest.plist`
+  )}`;
+
+async function copyLink(id: string, share: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(fileUrl(share));
+    copied.value = id;
+    window.clearTimeout(copiedTimer);
+    copiedTimer = window.setTimeout(() => (copied.value = ""), 2000);
+  } catch {
+    error.value = t("copyFailed");
+  }
+}
+
 function availableUntil(request: SigningRequest): number | null {
   if (request.state !== "succeeded" || request.completedAt === null) return null;
   const until = request.completedAt + SIGNING_RETENTION_MS;
@@ -55,7 +75,10 @@ async function load(): Promise<void> {
 }
 
 onMounted(load);
-onUnmounted(() => controller?.abort());
+onUnmounted(() => {
+  controller?.abort();
+  window.clearTimeout(copiedTimer);
+});
 </script>
 
 <template>
@@ -86,7 +109,7 @@ onUnmounted(() => controller?.abort());
       <p v-if="!entries.length" class="settings-empty">{{ t("codeSigningEmpty") }}</p>
       <ul v-else class="settings-list">
         <li
-          v-for="{ request, submission, failure } in entries"
+          v-for="{ request, submission, failure, share } in entries"
           :key="request.id"
           class="box-row settings-item"
         >
@@ -117,13 +140,17 @@ onUnmounted(() => controller?.abort());
               }}<template v-if="failure.detail"> · {{ failure.detail }}</template>
             </div>
           </div>
-          <div v-if="availableUntil(request) !== null" class="settings-actions">
+          <div v-if="share" class="settings-actions">
             <a
-              class="btn btn-sm"
-              :href="api.signingDownloadUrl(request.repositoryId, request.id)"
-              download
-              >{{ t("codeSigningDownload") }}</a
+              v-if="request.stage === 'ios_sign'"
+              class="btn btn-sm btn-primary"
+              :href="installUrl(share)"
+              >{{ t("codeSigningInstall") }}</a
             >
+            <a class="btn btn-sm" :href="fileUrl(share)" download>{{ t("codeSigningDownload") }}</a>
+            <FluentButton type="button" size="small" @click="copyLink(request.id, share)">{{
+              copied === request.id ? t("codeSigningLinkCopied") : t("codeSigningCopyLink")
+            }}</FluentButton>
           </div>
         </li>
       </ul>

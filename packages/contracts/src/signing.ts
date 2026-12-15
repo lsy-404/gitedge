@@ -299,6 +299,7 @@ export interface SigningRequestEntry {
   request: SigningRequest;
   submission: SigningSubmission;
   failure: { reason: string; detail: string } | null;
+  share?: string | null;
 }
 
 export const SigningRetryInputSchema = z.object({ runId: z.uuid().nullable() }).strict();
