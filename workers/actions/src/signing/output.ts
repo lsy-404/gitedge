@@ -289,7 +289,14 @@ export async function handleSharedSigning(request: Request, env: SigningEnv): Pr
   if (state.stage !== "ios_sign")
     return errorResponse(404, "not_found", "Signing output was not found.");
   const base = `${url.origin}/api/actions${url.pathname.replace(/[^/]+$/, "")}`;
-  if (file === "install") return installPage(state, base, request.headers.get("Accept-Language"));
+  if (file === "install") {
+    if (/\b(?:iPhone|iPad|iPod)\b/.test(request.headers.get("User-Agent") ?? ""))
+      return new Response(null, {
+        status: 302,
+        headers: { Location: installUrl(base), "Cache-Control": "no-store" },
+      });
+    return installPage(state, base, request.headers.get("Accept-Language"));
+  }
   return installManifest(env, state, `${base}file`);
 }
 
@@ -308,9 +315,12 @@ const INSTALL_COPY = {
   },
 };
 
+const installUrl = (base: string) =>
+  `itms-services://?action=download-manifest&url=${encodeURIComponent(`${base}manifest.plist`)}`;
+
 function installPage(state: SigningRequest, base: string, language: string | null): Response {
   const copy = /^\s*zh/i.test(language ?? "") ? INSTALL_COPY.zh : INSTALL_COPY.en;
-  const install = `itms-services://?action=download-manifest&url=${encodeURIComponent(`${base}manifest.plist`)}`;
+  const install = installUrl(base);
   const body = `<!DOCTYPE html>
 <html lang="${copy.lang}">
 <head>
