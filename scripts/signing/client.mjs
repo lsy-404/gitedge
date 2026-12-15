@@ -826,7 +826,12 @@ export async function runSigning({
       if (heartbeatError) throw new ClientError("HEARTBEAT_FAILED");
       const authorization = await client.authorizeSign(
         manifest.stage,
-        family.ios ? { bundles: input.bundles } : {}
+        family.ios
+          ? {
+              ...(input.app_bundle !== undefined && { app_bundle: input.app_bundle }),
+              bundles: input.bundles,
+            }
+          : {}
       );
       const grant = (schema) => ({
         ...schema.parse(authorization.credentials),
