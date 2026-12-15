@@ -53,6 +53,7 @@ import {
   uploadAppleProfiles,
 } from "./applications";
 import {
+  IosProvisionError,
   installSigningCredential,
   installSigningSourceCredential,
   listApprovedProfiles,
@@ -1938,6 +1939,12 @@ export async function handleSigningMachineRoute(
       errorCode,
       errorType: error instanceof Error ? error.name : "unknown",
     });
+    if (error instanceof IosProvisionError)
+      return errorResponse(
+        errorCode === "apple_connect_unavailable" ? 503 : 422,
+        errorCode,
+        "iOS provisioning failed."
+      );
     if (message === "invalid_range")
       return errorResponse(416, "range_not_satisfiable", "Requested source range is invalid.");
     if (message === "signing_operation_cap_exceeded")

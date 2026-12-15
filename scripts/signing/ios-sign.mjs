@@ -936,6 +936,8 @@ async function runIos(manifestInput, artifactZip, outputDirectory, credentialInp
     await mkdir(outputDirectory, { recursive: true, mode: 0o700 });
     const code =
       error instanceof RunnerFailure ? error.code : error instanceof Error ? error.message : null;
+    if (phase === "profile" && code?.startsWith("API_APPLE_"))
+      throw safeIosFailure(phase, code.slice(4).toLowerCase());
     throw safeIosFailure(phase, code);
   } finally {
     await rm(work, { recursive: true, force: true });

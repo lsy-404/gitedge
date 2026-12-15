@@ -22,11 +22,11 @@ export interface AppleProvisionedProfile {
 }
 
 export type AppleProvisionResult =
-  | { ok: true; profiles: AppleProvisionedProfile[]; notes: string[] }
-  | { ok: false; code: string; detail: string };
+  { ok: true; profiles: AppleProvisionedProfile[]; notes: string[] } | Failure;
 
 interface Failure {
   ok: false;
+  step?: "certificate" | "devices" | "bundle" | "capabilities" | "profile";
   code: string;
   detail: string;
 }
@@ -432,7 +432,7 @@ export async function provisionIosDevelopmentProfiles(
   const notes: string[] = [];
 
   const certificate = await findCertificate(client, input.certificate);
-  if (!certificate.ok) return certificate;
+  if (!certificate.ok) return { ...certificate, step: "certificate" };
 
   const devices = await client.list(
     "/v1/devices",
@@ -440,7 +440,7 @@ export async function provisionIosDevelopmentProfiles(
     deviceSchema,
     MAX_DEVICES
   );
-  if (!devices.ok) return devices;
+  if (!devices.ok) return { ...devices, step: "devices" };
   if (devices.value.items.length === 0) {
     return failure("apple_devices_missing", "The team has no enabled iOS devices registered");
   }
@@ -452,9 +452,9 @@ export async function provisionIosDevelopmentProfiles(
   const profiles: AppleProvisionedProfile[] = [];
   for (const bundle of input.bundles) {
     const bundleId = await ensureBundleId(client, bundle);
-    if (!bundleId.ok) return bundleId;
+    if (!bundleId.ok) return { ...bundleId, step: "bundle" };
     const capabilities = await ensureCapabilities(client, bundleId.value, bundle);
-    if (!capabilities.ok) return capabilities;
+    if (!capabilities.ok) return { ...capabilities, step: "capabilities" };
     if (bundle.capabilities.includes("APP_GROUPS")) {
       notes.push(
         `${bundle.identifier}: create the App Group in the Apple Developer portal and assign it to this App ID (the API has no endpoint for it), then run provisioning again.`
@@ -467,7 +467,7 @@ export async function provisionIosDevelopmentProfiles(
       certificate.value,
       deviceIds
     );
-    if (!profile.ok) return profile;
+    if (!profile.ok) return { ...profile, step: "profile" };
     if (profile.value.state === "INVALID") {
       return failure(
         "apple_connect_rejected",

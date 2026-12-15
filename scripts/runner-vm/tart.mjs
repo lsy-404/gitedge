@@ -171,12 +171,18 @@ async function cacheTunnel(config, context, name) {
   const hostKey = setupResult.stdout.toString("utf8").trim().split(/\s+/).slice(0, 2).join(" ");
   if (setupResult.code || !/^ssh-ed25519 [A-Za-z0-9+/]+=*$/.test(hostKey))
     throw new Error("Tart guest cache tunnel preparation failed.");
-  const { stdout } = await command(
-    config,
-    ["ip", name, "--wait", "60", "--resolver", "agent"],
-    context.directory,
-    context.signal
-  );
+  const resolveAddress = () =>
+    command(
+      config,
+      ["ip", name, "--wait", "60", "--resolver", "agent"],
+      context.directory,
+      context.signal
+    );
+  const { stdout } = await resolveAddress().catch(async (error) => {
+    if (!String(error.stderr).includes("RPC timed out before completing")) throw error;
+    await delay(1000, undefined, { signal: context.signal });
+    return resolveAddress();
+  });
   const address = stdout.trim();
   if (
     !/^(?:10\.(?:\d{1,3}\.){2}\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/.test(

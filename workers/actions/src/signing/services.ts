@@ -925,6 +925,8 @@ export const MAX_APPLE_PROFILES = 256;
 const appleBundleName = (bundleId: string) =>
   `GitEdge ${bundleId.replace(/[^A-Za-z0-9]+/g, " ")}`.slice(0, 64).trim();
 
+export class IosProvisionError extends Error {}
+
 /** The app profile and the profiles of exactly the requested extensions. */
 async function iosGrantProfiles(
   env: SigningEnv,
@@ -932,27 +934,23 @@ async function iosGrantProfiles(
   profile: SigningProfile,
   { appBundle, bundles }: IosGrantBundles
 ): Promise<{ provisioning_profile: string; extension_profiles?: Record<string, string> } | null> {
-  const pick = (profiles: Record<string, string> | Map<string, string>) => {
-    const read = (id: string) =>
-      profiles instanceof Map
-        ? profiles.get(id)
-        : Object.hasOwn(profiles, id)
-          ? profiles[id]
-          : undefined;
-    const entries = bundles.flatMap((id) => {
-      const value = read(id);
-      return value ? [[id, value] as const] : [];
-    });
-    return entries.length ? { extension_profiles: Object.fromEntries(entries) } : {};
-  };
   const settings = await appleTeamSettings(env, context.ownerId, context.repositoryId);
   if (!settings || settings.teamId !== profile.policy.teamId) return null;
   const profiles = await teamIosProfiles(env, context.ownerId, context.repositoryId, [
     appBundle,
     ...bundles,
   ]);
-  const application = profiles.get(appBundle);
-  return application ? { provisioning_profile: application, ...pick(profiles) } : null;
+  const required = (id: string) => {
+    const value = profiles.get(id);
+    if (!value) throw new IosProvisionError("apple_profile_missing");
+    return value;
+  };
+  return {
+    provisioning_profile: required(appBundle),
+    ...(bundles.length && {
+      extension_profiles: Object.fromEntries(bundles.map((id) => [id, required(id)])),
+    }),
+  };
 }
 
 /** Team-stored development profiles for the bundle identifiers; missing or expiring ones are provisioned through App Store Connect. */
@@ -987,7 +985,7 @@ async function teamIosProfiles(
       count: missing.length,
       appleConnect: Boolean(connect),
     });
-    return profiles;
+    throw new IosProvisionError("apple_credentials_missing");
   }
   const key = await openCredential(env, ownerId, repositoryId, "apple-connect", connect.ciphertext);
   const { certificate_p12, certificate_password } = await openCredential(
@@ -1007,8 +1005,16 @@ async function teamIosProfiles(
     })),
   });
   if (!result.ok) {
-    log.warn("signing-credentials:ios-provision-failed", { code: result.code });
-    return profiles;
+    const code =
+      result.code === "apple_connect_rejected" && result.step
+        ? `apple_${result.step}_rejected`
+        : result.code;
+    log.warn("signing-credentials:ios-provision-failed", {
+      code,
+      step: result.step,
+      reason: result.detail.match(/^[A-Z][A-Z0-9_.]{2,60}(?=:)/)?.[0],
+    });
+    throw new IosProvisionError(code);
   }
   const wanted = new Set(missing);
   const provisioned = result.profiles.filter(
