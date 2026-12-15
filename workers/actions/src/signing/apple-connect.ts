@@ -248,7 +248,10 @@ async function httpFailure(response: Response): Promise<Failure> {
   const errors = errorBodySchema.safeParse(body);
   const first = errors.success ? errors.data.errors[0] : undefined;
   if (status === 401 || status === 403) {
-    return failure("apple_connect_unauthorized", `${UNAUTHORIZED_HINT} (HTTP ${status})`);
+    return failure(
+      "apple_connect_unauthorized",
+      `${first?.code ? `${first.code}: ` : ""}${UNAUTHORIZED_HINT} (HTTP ${status})`
+    );
   }
   if (status === 429 || status >= 500) {
     return failure(
