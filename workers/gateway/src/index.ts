@@ -693,7 +693,7 @@ export async function handleGatewayRequest(request: Request, env: GatewayEnv): P
     /^\/api\/actions\/runner\/signing\/(?:requests\/[0-9a-f-]{36}\/apple-remote(?:\/join)?|apple-remote\/[0-9a-f-]{36}\/[A-Za-z0-9_-]{43})$/.test(
       url.pathname
     ) ||
-    /^\/api\/actions\/signing\/shared\/(?:[0-9a-f-]{36}\/){3}[A-Za-z0-9_-]{43}\/(?:file|manifest\.plist)$/.test(
+    /^\/api\/actions\/signing\/shared\/(?:[0-9a-f-]{36}\/){3}[A-Za-z0-9_-]{43}\/(?:file|manifest\.plist|install)$/.test(
       url.pathname
     )
   ) {

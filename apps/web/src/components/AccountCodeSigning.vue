@@ -39,10 +39,13 @@ const installUrl = (share: string) =>
     `${window.location.origin}${share}/manifest.plist`
   )}`;
 
-async function copyLink(id: string, share: string): Promise<void> {
+const shareUrl = (request: SigningRequest, share: string) =>
+  request.stage === "ios_sign" ? `${window.location.origin}${share}/install` : fileUrl(share);
+
+async function copyLink(request: SigningRequest, share: string): Promise<void> {
   try {
-    await navigator.clipboard.writeText(fileUrl(share));
-    copied.value = id;
+    await navigator.clipboard.writeText(shareUrl(request, share));
+    copied.value = request.id;
     window.clearTimeout(copiedTimer);
     copiedTimer = window.setTimeout(() => (copied.value = ""), 2000);
   } catch {
@@ -148,8 +151,12 @@ onUnmounted(() => {
               >{{ t("codeSigningInstall") }}</a
             >
             <a class="btn btn-sm" :href="fileUrl(share)" download>{{ t("codeSigningDownload") }}</a>
-            <FluentButton type="button" size="small" @click="copyLink(request.id, share)">{{
-              copied === request.id ? t("codeSigningLinkCopied") : t("codeSigningCopyLink")
+            <FluentButton type="button" size="small" @click="copyLink(request, share)">{{
+              copied === request.id
+                ? t("codeSigningLinkCopied")
+                : request.stage === "ios_sign"
+                  ? t("codeSigningCopyInstallLink")
+                  : t("codeSigningCopyLink")
             }}</FluentButton>
           </div>
         </li>

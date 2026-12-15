@@ -12,7 +12,7 @@ import type { SigningEnv } from "./types";
 
 const SHARE_KEY_INFO = "gitedge-signing-share";
 const SHARED_ROUTE =
-  /^\/signing\/shared\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/([A-Za-z0-9_-]{43})\/(file|manifest\.plist)$/;
+  /^\/signing\/shared\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/([A-Za-z0-9_-]{43})\/(file|manifest\.plist|install)$/;
 
 const ARTIFACTS: Partial<
   Record<SigningRequest["stage"], { entry: string; extension: string; type: string }>
@@ -288,9 +288,60 @@ export async function handleSharedSigning(request: Request, env: SigningEnv): Pr
   if (file === "file") return signingArtifactResponse(env, state);
   if (state.stage !== "ios_sign")
     return errorResponse(404, "not_found", "Signing output was not found.");
-  return installManifest(
-    env,
-    state,
-    `${url.origin}/api/actions${url.pathname.replace(/manifest\.plist$/, "file")}`
-  );
+  const base = `${url.origin}/api/actions${url.pathname.replace(/[^/]+$/, "")}`;
+  if (file === "install") return installPage(state, base, request.headers.get("Accept-Language"));
+  return installManifest(env, state, `${base}file`);
+}
+
+const INSTALL_COPY = {
+  zh: {
+    lang: "zh-CN",
+    install: "安装",
+    download: "下载 IPA",
+    hint: "请在 iPhone 或 iPad 的 Safari 中打开此页面，点击“安装”后到主屏幕查看进度。只有描述文件中登记过的设备可以安装。",
+  },
+  en: {
+    lang: "en",
+    install: "Install",
+    download: "Download IPA",
+    hint: "Open this page in Safari on an iPhone or iPad, tap Install, then watch the Home Screen. Only devices registered in the provisioning profile can install it.",
+  },
+};
+
+function installPage(state: SigningRequest, base: string, language: string | null): Response {
+  const copy = /^\s*zh/i.test(language ?? "") ? INSTALL_COPY.zh : INSTALL_COPY.en;
+  const install = `itms-services://?action=download-manifest&url=${encodeURIComponent(`${base}manifest.plist`)}`;
+  const body = `<!DOCTYPE html>
+<html lang="${copy.lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>${xml(state.profile)}</title>
+<style>
+body{font:16px/1.5 -apple-system,system-ui,sans-serif;margin:0;padding:48px 24px;text-align:center;color:#1d1d1f;background:#f5f5f7}
+@media (prefers-color-scheme:dark){body{color:#f5f5f7;background:#1d1d1f}}
+h1{font-size:24px;margin:0 0 32px}
+a{display:block;max-width:320px;margin:0 auto 16px;padding:14px;border-radius:12px;text-decoration:none;font-weight:600}
+.primary{background:#0071e3;color:#fff}
+.secondary{color:#0071e3}
+p{max-width:420px;margin:24px auto 0;font-size:14px;opacity:.7}
+</style>
+</head>
+<body>
+<h1>${xml(state.profile)}</h1>
+<a class="primary" href="${xml(install)}">${copy.install}</a>
+<a class="secondary" href="${xml(`${base}file`)}">${copy.download}</a>
+<p>${copy.hint}</p>
+</body>
+</html>
+`;
+  return new Response(body, {
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+      "X-Robots-Tag": "noindex",
+    },
+  });
 }

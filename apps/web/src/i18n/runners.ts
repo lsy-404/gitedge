@@ -325,7 +325,8 @@ export const runnerMessages = {
     signingIpaFailed: "签名失败。",
     signingIpaCancelled: "签名已取消。",
     signingIpaDownload: "下载结果",
-    signingIpaDownloadHint: "「设置 → 代码签名」中可在手机上直接安装，或复制免登录下载链接。",
+    signingIpaDownloadHint:
+      "「设置 → 代码签名」中可在手机上直接安装，或复制免登录的安装链接，在 iPhone 的 Safari 中打开即可安装。",
     signingIpaReset: "签名另一个文件",
     signingIpaProgress: "进度",
   },
@@ -670,7 +671,7 @@ export const runnerMessages = {
     signingIpaCancelled: "Signing was cancelled.",
     signingIpaDownload: "Download result",
     signingIpaDownloadHint:
-      "Settings → Code signing can install it on a phone directly or copy a download link that needs no sign-in.",
+      "Settings → Code signing can install it on a phone directly or copy a sign-in-free install link to open in Safari on an iPhone.",
     signingIpaReset: "Sign another file",
     signingIpaProgress: "Progress",
   },
