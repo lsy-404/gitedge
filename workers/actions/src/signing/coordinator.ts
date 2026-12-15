@@ -10,6 +10,7 @@ import {
   SigningSubmissionSchema,
   type SigningMachineContext,
   type SigningPlatform,
+  SIGNING_RETENTION_MS,
 } from "../../../../packages/contracts/src/signing";
 import {
   manifestSchema,
@@ -54,8 +55,6 @@ interface StoredRow {
 function cleanFailureDetail(detail: string): string {
   return detail.replace(/[\x00-\x1f\x7f-\x9f]+/g, " ").trim();
 }
-
-export const SIGNING_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 export class SigningCoordinator extends DurableObject<SigningEnv> {
   constructor(ctx: DurableObjectState, env: SigningEnv) {

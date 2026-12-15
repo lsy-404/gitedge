@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { FluentButton } from "@platform-kit/fluent/vue";
+import { SIGNING_RETENTION_MS } from "../../../../packages/contracts/src/signing";
 import type {
   SigningRequestEntry,
   SigningRequest,
@@ -28,6 +29,12 @@ const TONES: Record<SigningRequest["state"], BadgeTone> = {
   failed: "danger",
   cancelled: "done",
 };
+
+function availableUntil(request: SigningRequest): number | null {
+  if (request.state !== "succeeded" || request.completedAt === null) return null;
+  const until = request.completedAt + SIGNING_RETENTION_MS;
+  return until > Date.now() ? until : null;
+}
 
 async function load(): Promise<void> {
   controller?.abort();
@@ -100,11 +107,23 @@ onUnmounted(() => controller?.abort());
               <span v-if="request.completedAt !== null"
                 >{{ t("codeSigningCompleted") }} · {{ d(request.completedAt, "long") }}</span
               >
+              <span v-if="availableUntil(request) !== null"
+                >{{ t("codeSigningAvailableUntil") }} ·
+                {{ d(availableUntil(request)!, "long") }}</span
+              >
             </div>
             <div v-if="failure" class="row-meta">
               {{ t("codeSigningFailure") }} · {{ failure.reason
               }}<template v-if="failure.detail"> · {{ failure.detail }}</template>
             </div>
+          </div>
+          <div v-if="availableUntil(request) !== null" class="settings-actions">
+            <a
+              class="btn btn-sm"
+              :href="api.signingDownloadUrl(request.repositoryId, request.id)"
+              download
+              >{{ t("codeSigningDownload") }}</a
+            >
           </div>
         </li>
       </ul>

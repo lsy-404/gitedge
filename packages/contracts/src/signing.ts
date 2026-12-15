@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const SIGNING_MAX_ARCHIVE_BYTES = 2_000_000_000;
 export const SIGNING_PART_BYTES = 8 * 1024 * 1024;
+export const SIGNING_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 export const SigningPlatformSchema = z.enum(["windows", "macos", "ios", "android"]);
 export type SigningPlatform = z.infer<typeof SigningPlatformSchema>;

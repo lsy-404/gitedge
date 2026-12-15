@@ -17,6 +17,7 @@ import {
   type SigningSubmission,
   SigningStageSchema,
   SigningSubmissionSchema,
+  SIGNING_RETENTION_MS,
 } from "../../../../packages/contracts/src/signing";
 import { z } from "zod";
 import { waitUntil } from "cloudflare:workers";
@@ -24,12 +25,7 @@ import { type TrustedUser } from "../../../../packages/contracts/src/index";
 import { hasRecentAuth } from "../../../../packages/contracts/src/security";
 import { dataResponse, errorResponse } from "../../../../src/worker/common/http";
 import { createLogger } from "../../../../src/worker/common/logger";
-import {
-  SIGNING_RETENTION_MS,
-  SigningCoordinator,
-  coordinator,
-  previousStage,
-} from "./coordinator";
+import { SigningCoordinator, coordinator, previousStage } from "./coordinator";
 import type { IosGrantBundles, SigningEnv, SigningExecutionHooks } from "./types";
 import { REMOTE_OPERATIONS, handleRemoteOperation } from "./remote";
 import { handleAppleRemote } from "./apple-remote-signer";
@@ -1178,7 +1174,12 @@ export async function handleSigningRoute(
       const object = await env.SIGNING_ARTIFACTS.get(key);
       if (!object || object.size !== state.outputSize)
         return errorResponse(410, "gone", "Signing output is no longer available.");
-      return new Response(object.body, { headers: objectHeaders(state.outputDigest, object.size) });
+      const headers = objectHeaders(state.outputDigest, object.size);
+      headers.set(
+        "Content-Disposition",
+        `attachment; filename="${state.profile}-${state.id.slice(0, 8)}.zip"`
+      );
+      return new Response(object.body, { headers });
     }
     return errorResponse(405, "method_not_allowed", "Signing operation is not supported.");
   } catch (error) {
