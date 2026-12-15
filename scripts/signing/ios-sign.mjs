@@ -15,7 +15,7 @@ import {
   iosSourceMetadataSchema,
   iosVerificationSchema,
 } from "./contract.mjs";
-import { validateIosProfile, validateSignedEntitlements } from "./ios-policy.mjs";
+import { iosFailureCode, validateIosProfile, validateSignedEntitlements } from "./ios-policy.mjs";
 import { rcodesignSign } from "./apple-remote.mjs";
 import { parseGrant } from "./remote.mjs";
 
@@ -41,68 +41,8 @@ class RunnerFailure extends Error {
   }
 }
 
-const iosFailurePhases = new Set([
-  "input",
-  "source",
-  "archive_metadata",
-  "profile",
-  "profile_cms",
-  "profile_signer",
-  "profile_trust",
-  "identity",
-  "export",
-  "signature_verification",
-]);
-const iosFailureCodes = new Set([
-  "macos_host_required",
-  "output_not_empty",
-  "input_digest",
-  "archive_layout",
-  "ipa_layout",
-  "archive_validation",
-  "archive_too_large",
-  "source_binding",
-  "archive_app_path",
-  "nested_bundle",
-  "extension_bundle",
-  "extension_profile_missing",
-  "archive_metadata",
-  "archive_executable",
-  "archive_architecture",
-  "archive_platform",
-  "profile_signer",
-  "signature_entitlements",
-  "profile_certificate",
-  "profile_invalid",
-  "profile_team",
-  "profile_uuid",
-  "profile_expired",
-  "profile_not_development",
-  "profile_devices",
-  "profile_app_prefix",
-  "profile_bundle",
-  "certificate_identity",
-  "certificate_expired",
-  "development_identity_unavailable",
-  "native_command",
-  "native_timeout",
-  "python_runtime",
-  "export_output",
-  "output_archive",
-  "export_bundle",
-  "signature_bundle",
-  "signature_verification",
-  "signature_identity",
-  "signature_profile",
-  "remote_signing",
-]);
-
 export function safeIosFailure(phase, code) {
-  if (!iosFailurePhases.has(phase) || !iosFailureCodes.has(code)) {
-    return new RunnerFailure("ios_sign_failed");
-  }
-  const safeCode = `ios_${phase}_${code}`;
-  return safeCode.length <= 64 ? new RunnerFailure(safeCode) : new RunnerFailure("ios_sign_failed");
+  return new RunnerFailure(iosFailureCode(phase, code));
 }
 
 function command(file, args, options = {}) {
@@ -994,9 +934,9 @@ async function runIos(manifestInput, artifactZip, outputDirectory, credentialInp
   } catch (error) {
     await rm(outputDirectory, { recursive: true, force: true });
     await mkdir(outputDirectory, { recursive: true, mode: 0o700 });
-    throw error instanceof RunnerFailure
-      ? safeIosFailure(phase, error.code)
-      : new RunnerFailure("ios_sign_failed");
+    const code =
+      error instanceof RunnerFailure ? error.code : error instanceof Error ? error.message : null;
+    throw safeIosFailure(phase, code);
   } finally {
     await rm(work, { recursive: true, force: true });
   }

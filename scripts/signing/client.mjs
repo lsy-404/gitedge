@@ -25,6 +25,7 @@ import {
   verificationSchema,
   windowsGrantSchema,
 } from "./contract.mjs";
+import { iosDiagnostic } from "./ios-policy.mjs";
 import { remoteAccess } from "./remote.mjs";
 import {
   parseSigningContext,
@@ -941,6 +942,9 @@ export function clientFailureReport(error) {
 }
 
 function safeSigningDiagnostic(message) {
+  const ios = iosDiagnostic(message);
+  if (ios) return ios;
+
   const macos = /^macOS signing operation failed: ([a-z_]+)$/.exec(message);
   if (macos && MACOS_FAILURE_PHASES.has(macos[1])) return `macos:${macos[1]}`;
 

@@ -1,5 +1,81 @@
 import { createHash, X509Certificate } from "node:crypto";
 
+const iosFailurePhases = new Set([
+  "input",
+  "source",
+  "archive_metadata",
+  "profile",
+  "profile_cms",
+  "profile_signer",
+  "profile_trust",
+  "identity",
+  "export",
+  "signature_verification",
+]);
+const iosFailureCodes = new Set([
+  "macos_host_required",
+  "output_not_empty",
+  "input_digest",
+  "archive_layout",
+  "ipa_layout",
+  "archive_validation",
+  "archive_too_large",
+  "source_binding",
+  "archive_app_path",
+  "nested_bundle",
+  "extension_bundle",
+  "extension_profile_missing",
+  "archive_metadata",
+  "archive_executable",
+  "archive_architecture",
+  "archive_platform",
+  "profile_signer",
+  "signature_entitlements",
+  "profile_certificate",
+  "profile_invalid",
+  "profile_team",
+  "profile_uuid",
+  "profile_expired",
+  "profile_not_development",
+  "profile_devices",
+  "profile_app_prefix",
+  "profile_bundle",
+  "certificate_identity",
+  "certificate_expired",
+  "development_identity_unavailable",
+  "native_command",
+  "native_timeout",
+  "python_runtime",
+  "export_output",
+  "output_archive",
+  "export_bundle",
+  "signature_bundle",
+  "signature_verification",
+  "signature_identity",
+  "signature_profile",
+  "remote_signing",
+]);
+
+export function iosFailureCode(phase, code) {
+  if (!iosFailurePhases.has(phase)) return "ios_sign_failed";
+  const reason = iosFailureCodes.has(code) ? code : "failed";
+  const value = `ios_${phase}_${reason}`;
+  return value.length <= 64 ? value : "ios_sign_failed";
+}
+
+export function iosDiagnostic(message) {
+  const match = /^iOS signing operation failed: (ios_[a-z_]{1,60})$/.exec(message);
+  if (!match) return undefined;
+  const value = match[1];
+  if (value === "ios_sign_failed") return value;
+  for (const phase of iosFailurePhases) {
+    const prefix = `ios_${phase}_`;
+    if (value.startsWith(prefix) && value === iosFailureCode(phase, value.slice(prefix.length)))
+      return value;
+  }
+  return undefined;
+}
+
 export function validateIosProfile(
   profile,
   { teamId, bundleId, certificateSha1, now = Date.now() }
