@@ -2,7 +2,7 @@
 
 ## Project
 
-GitEdge is a Git forge licensed under MIT NC built with Cloudflare Workers, Artifacts, D1 and Vue 3. Read the live source and [PRODUCT.md](PRODUCT.md) before changing behavior or visual design. `CLAUDE.md` links to this file; do not overwrite it separately.
+GitEdge is an MIT Git forge built with Cloudflare Workers, Artifacts, D1 and Vue 3. Read the live source and [PRODUCT.md](PRODUCT.md) before changing behavior or visual design. `CLAUDE.md` links to this file; do not overwrite it separately.
 
 ## Engineering rules
 

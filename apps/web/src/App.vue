@@ -578,7 +578,7 @@ if (!sessionState.checked) void refreshSession();
         ><a href="https://github.com/lsy-404/gitedge" target="_blank" rel="noreferrer">{{
           t("ghSource")
         }}</a
-        ><span>MIT NC</span>
+        ><span>MIT</span>
       </footer>
     </div>
   </FluentTheme>

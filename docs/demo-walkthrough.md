@@ -4,7 +4,7 @@ Target runtime: about six minutes at a natural pace. The scene notes are product
 
 ## Scene 1 — A forge for people and agents
 
-GitEdge is a Git forge licensed under MIT NC built on Cloudflare Workers and Artifacts. It brings repository browsing and native Git together with pull requests, issues, tasks, reviews, and checks. This walkthrough follows two live agent sessions working at the same time, then shows how a person reviews and merges the result. The interface is the entry point; services behind it enforce the repository boundaries.
+GitEdge is an MIT-licensed Git forge built on Cloudflare Workers and Artifacts. It brings repository browsing and native Git together with pull requests, issues, tasks, reviews, and checks. This walkthrough follows two live agent sessions working at the same time, then shows how a person reviews and merges the result. The interface is the entry point; services behind it enforce the repository boundaries.
 
 ## Scene 2 — The Gateway is the public boundary
 
