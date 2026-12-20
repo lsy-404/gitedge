@@ -1,6 +1,6 @@
 # GitEdge
 
-GitEdge is an MIT-licensed Git forge on Cloudflare Workers and Artifacts. The Vue interface supports repositories, Git file browsing and commit graphs, Issues, Pull Requests, Discussions, Wiki revisions, and repository deployment.
+GitEdge is a Git forge licensed under MIT NC on Cloudflare Workers and Artifacts. The Vue interface supports repositories, Git file browsing and commit graphs, Issues, Pull Requests, Discussions, Wiki revisions, and repository deployment.
 
 Existing public repositories can be imported from an https Git URL with full history from the dashboard or an organization page; the import runs through Artifacts, shows progress and can be retried after a failure. Private source repositories are not supported.
 
@@ -167,7 +167,7 @@ Browser previews support text files up to 2 MiB. Diffs show up to 200 changed fi
 
 Repository deployment accepts prebuilt JavaScript modules plus declared D1, R2 and KV resources. The wizard shows permissions, license, terms, source digest, resource names and progress, and reuses completed provisioning work on retry. See the [manifest format](docs/deploy.md).
 
-[Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/) supplies the Git foundation. Overture informed the permission-first deployment interaction; GitEdge's deployment implementation is independently written under MIT.
+[Cloudflare Artifacts](https://developers.cloudflare.com/artifacts/) supplies the Git foundation. Overture informed the permission-first deployment interaction; GitEdge's deployment implementation is independently written under MIT NC.
 
 ## Signed commits and tags
 
@@ -251,4 +251,4 @@ Operator backup, integrity verification and isolated recovery rehearsal are avai
 
 ## License
 
-GitEdge is released under the [MIT](LICENSE) license. The retained upstream logger attribution is in [LICENSES/MIT-git-on-cloudflare.txt](LICENSES/MIT-git-on-cloudflare.txt). The web interface bundles third-party packages under their own licenses, including `@platform-kit/fluent` (Apache-2.0), DOMPurify (MPL-2.0 OR Apache-2.0), highlight.js (BSD-3-Clause), jsdiff (BSD-3-Clause), Lucide icons (ISC), and Vue, vue-i18n and vue-router (MIT). The Auth and Git Workers use OpenPGP.js (LGPL-3.0-or-later) for signature verification; it is not part of the web bundle. Their license texts and notices are in [apps/web/public/third-party-notices.txt](apps/web/public/third-party-notices.txt), which the deployed site also serves at `/third-party-notices.txt`.
+GitEdge is released under the [MIT NC](LICENSE) license. The retained upstream logger attribution is in [LICENSES/MIT-git-on-cloudflare.txt](LICENSES/MIT-git-on-cloudflare.txt). The web interface bundles third-party packages under their own licenses, including `@platform-kit/fluent` (Apache-2.0), DOMPurify (MPL-2.0 OR Apache-2.0), highlight.js (BSD-3-Clause), jsdiff (BSD-3-Clause), Lucide icons (ISC), and Vue, vue-i18n and vue-router (MIT). The Auth and Git Workers use OpenPGP.js (LGPL-3.0-or-later) for signature verification; it is not part of the web bundle. Their license texts and notices are in [apps/web/public/third-party-notices.txt](apps/web/public/third-party-notices.txt), which the deployed site also serves at `/third-party-notices.txt`.
