@@ -54,6 +54,8 @@ export interface GatewayEnv {
   USER_GROUP_LIMITS_JSON?: string;
   PRIVATE_REPOSITORY_RESPONSE?: string;
   SITES_HOST?: string;
+  SIGNING_HOST?: string;
+  GATEWAY_HOST?: string;
   SITE_IP_RPM_LIMIT?: string;
 }
 
@@ -631,6 +633,9 @@ async function handleSite(request: Request, env: GatewayEnv, match: SiteMatch): 
 
 export async function handleGatewayRequest(request: Request, env: GatewayEnv): Promise<Response> {
   const url = new URL(request.url);
+  if (url.hostname === env.SIGNING_HOST && env.GATEWAY_HOST) {
+    return Response.redirect(`https://${env.GATEWAY_HOST}/settings/account?section=runners`, 303);
+  }
   const suffixlessGit = /^\/([^/]+)\/([^/]+)\/(info\/refs|git-upload-pack|git-receive-pack)$/.exec(
     url.pathname
   );

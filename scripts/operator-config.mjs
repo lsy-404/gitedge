@@ -14,6 +14,11 @@ export const services = ["limits", "auth", "forge", "git", "actions", "deploy", 
 const hostname = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const varsSchema = z.record(z.string(), z.string());
 
+const gatewayHostname = z
+  .string()
+  .regex(hostname, "must be your Gateway hostname")
+  .refine((value) => !/(^|\.)example\.(com|org|net)$/.test(value), "must not be an example domain");
+
 const OperatorSchema = z
   .object({
     accountId: z
@@ -22,19 +27,20 @@ const OperatorSchema = z
     databaseId: z
       .string()
       .regex(/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/, "must be the D1 database UUID"),
-    domain: z
-      .string()
-      .regex(hostname, "must be your Gateway hostname")
-      .refine(
-        (value) => !/(^|\.)example\.(com|org|net)$/.test(value),
-        "must not be an example domain"
-      ),
+    domain: gatewayHostname,
+    signingHost: gatewayHostname.optional(),
     ssoProviders: z.array(z.record(z.string(), z.unknown())).default([]),
     settings: DeploymentSettingsSchema.prefault({}),
     vars: z.partialRecord(z.enum(services), varsSchema).default({}),
   })
   .strict()
   .superRefine((operator, context) => {
+    if (operator.signingHost === operator.domain)
+      context.addIssue({
+        code: "custom",
+        path: ["signingHost"],
+        message: "must differ from the main Gateway hostname",
+      });
     for (const service of services) {
       const managed = settingsVars(service, operator.settings);
       for (const key of Object.keys(operator.vars[service] ?? {})) {
@@ -123,6 +129,13 @@ export function renderWorkerConfig(service, operator, extraVars = {}) {
     ...extraVars,
   };
   if (service === "auth") vars.SSO_PROVIDERS_JSON = JSON.stringify(operator.ssoProviders);
+  if (service === "gateway" && operator.signingHost) {
+    config.routes.push({ pattern: operator.signingHost, custom_domain: true });
+    // Static assets would otherwise bypass the redirect on the signing host.
+    config.assets.run_worker_first = true;
+    vars.SIGNING_HOST = operator.signingHost;
+    vars.GATEWAY_HOST = operator.domain;
+  }
   const stepUp =
     service === "auth" ? operator.ssoProviders.find((provider) => provider.stepUp)?.stepUp : null;
   if (stepUp)
