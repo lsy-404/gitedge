@@ -187,7 +187,11 @@ async function visibleRunners(
 }
 
 function runnerOffline(row: RunnerDbRow, now: number): boolean {
-  return row.connected === 0 || row.last_seen_at === null || row.last_seen_at < now - RUNNER_PRESENCE_STALE_MS;
+  return (
+    row.connected === 0 ||
+    row.last_seen_at === null ||
+    row.last_seen_at < now - RUNNER_PRESENCE_STALE_MS
+  );
 }
 
 function displayState(row: RunnerDbRow, busy: boolean, now: number): RunnerOverviewRunner["state"] {

@@ -34,14 +34,7 @@ describe("Gateway health", () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body).toMatchObject({ status: "ok" });
-    expect(Object.keys(body.services)).toEqual([
-      "auth",
-      "forge",
-      "git",
-      "deploy",
-      "actions",
-      "d1",
-    ]);
+    expect(Object.keys(body.services)).toEqual(["auth", "forge", "git", "deploy", "actions", "d1"]);
     for (const entry of Object.values<{ ok: boolean; latencyMs: number }>(body.services)) {
       expect(entry.ok).toBe(true);
       expect(Number.isInteger(entry.latencyMs)).toBe(true);
