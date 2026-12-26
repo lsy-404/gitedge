@@ -109,13 +109,18 @@ onUnmounted(() => {
     <template v-else>
       <SigningIpaUpload v-show="upload" :repository-id="repository.id" />
       <template v-if="manage">
-        <div class="settings-actions" role="group" :aria-label="t('runnerTab_services')">
+        <div
+          class="settings-actions service-groups"
+          role="group"
+          :aria-label="t('runnerTab_services')"
+        >
           <FluentButton
             v-for="item in groups"
             :key="item.key"
             type="button"
             size="small"
-            :aria-pressed="group === item.key"
+            toggle
+            :pressed="group === item.key"
             @click="router.replace({ query: { ...route.query, group: item.key } })"
           >
             {{ t(item.label) }}
@@ -194,5 +199,14 @@ onUnmounted(() => {
 .account-runner-services .btn {
   height: auto;
   white-space: normal;
+}
+@media (max-width: 600px), (min-width: 761px) and (max-width: 920px) {
+  .service-groups {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .service-groups button {
+    white-space: normal;
+  }
 }
 </style>

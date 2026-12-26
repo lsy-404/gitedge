@@ -57,7 +57,7 @@ function focusTab(index: number): void {
 }
 
 function healthTime(value: number): string {
-  return d(new Date(value), "short");
+  return d(new Date(value), "long");
 }
 
 async function refresh(): Promise<void> {
@@ -266,10 +266,22 @@ watch(
     display: none;
   }
 }
-@media (max-width: 960px) {
+@media (max-width: 660px), (min-width: 761px) and (max-width: 960px) {
   .runner-tabs {
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     row-gap: 0;
+  }
+  .runner-tabs > .tab {
+    justify-content: center;
+    padding-inline: var(--space-1);
+    line-height: var(--line-height-body);
+    white-space: normal;
+  }
+}
+@media (max-width: 380px) {
+  .runner-tabs:lang(en) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

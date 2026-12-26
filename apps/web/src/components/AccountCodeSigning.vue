@@ -251,13 +251,15 @@ onUnmounted(() => {
             }}</StatusBadge>
           </div>
           <div class="row-meta">
-            <span
-              >{{ t(`runnerSigningPlatform_${entry.request.platform}`) }} ·
-              {{ t(`codeSigningStage_${entry.request.stage}`) }}</span
-            >
-            <span>{{ t("codeSigningCreated") }} {{ d(entry.request.createdAt, "short") }}</span>
+            <span>{{ t(`codeSigningStage_${entry.request.stage}`) }}</span>
+            <span>{{ t("codeSigningCreated") }} {{ d(entry.request.createdAt, "long") }}</span>
             <span v-if="entry.request.completedAt !== null"
-              >{{ t("codeSigningCompleted") }} {{ d(entry.request.completedAt, "short") }}</span
+              >{{ t("codeSigningCompleted") }}
+              {{
+                d(entry.request.completedAt, "short") === d(entry.request.createdAt, "short")
+                  ? d(entry.request.completedAt, { timeStyle: "short" })
+                  : d(entry.request.completedAt, "long")
+              }}</span
             >
             <span v-if="availableUntil(entry.request) !== null"
               >{{ t("codeSigningAvailableUntil") }}
@@ -416,6 +418,9 @@ onUnmounted(() => {
 @media (max-width: 700px) {
   .settings-item-copy {
     flex-basis: 100%;
+  }
+  .settings-item > .settings-actions {
+    gap: var(--space-1);
   }
   .box-header-end {
     margin-inline-start: 0;
