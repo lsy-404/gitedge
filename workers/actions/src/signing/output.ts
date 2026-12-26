@@ -4,8 +4,9 @@ import {
   SigningRequestSchema,
   type SigningRequest,
 } from "../../../../packages/contracts/src/signing";
+import { iosVerificationSchema } from "../../../../packages/contracts/signing-native.mjs";
 import { base64UrlToBytes, bytesToBase64Url } from "../../../../src/worker/common/encoding";
-import { errorResponse } from "../../../../src/worker/common/http";
+import { dataResponse, errorResponse } from "../../../../src/worker/common/http";
 import { readJsonLimited } from "../../../../src/worker/common/readText";
 import { coordinator } from "./coordinator";
 import type { SigningEnv } from "./types";
@@ -169,14 +170,15 @@ async function storedEntry(
 
 const gone = () => errorResponse(410, "gone", "Signing output is no longer available.");
 
-/** Serves the signed app itself for app stages and the whole output archive otherwise. */
+/** Machine clients verify the complete ZIP, including verification.json, against the signing receipt. */
 export async function signingArtifactResponse(
   env: SigningEnv,
-  state: SigningRequest
+  state: SigningRequest,
+  format: "file" | "archive"
 ): Promise<Response> {
   const key = signingObjectKey(state.ownerId, state.repositoryId, state.id, state.stage);
   const name = `${state.profile}-${state.id.slice(0, 8)}`;
-  const artifact = ARTIFACTS[state.stage];
+  const artifact = format === "file" ? ARTIFACTS[state.stage] : undefined;
   if (!artifact) {
     const object = await env.SIGNING_ARTIFACTS.get(key);
     if (!object || object.size !== state.outputSize) return gone();
@@ -206,13 +208,10 @@ export async function signingArtifactResponse(
 
 const iosVerification = z.object({ bundle_id: z.string(), version: z.string() });
 
-const xml = (value: string) => value.replace(/[<>&"']/g, (char) => `&#${char.charCodeAt(0)};`);
-
-async function installManifest(
+async function readIosVerification(
   env: SigningEnv,
-  state: SigningRequest,
-  fileUrl: string
-): Promise<Response> {
+  state: SigningRequest
+): Promise<Uint8Array | null> {
   const key = signingObjectKey(state.ownerId, state.repositoryId, state.id, state.stage);
   const entry = await storedEntry(
     env.SIGNING_ARTIFACTS,
@@ -220,8 +219,39 @@ async function installManifest(
     state.outputSize!,
     "verification.json"
   );
-  if (!entry || entry.length > 65_536) return gone();
-  const bytes = await readRange(env.SIGNING_ARTIFACTS, key, entry.offset, entry.length);
+  if (!entry || entry.length > 65_536) return null;
+  return readRange(env.SIGNING_ARTIFACTS, key, entry.offset, entry.length);
+}
+
+export async function signingIosDistributionResponse(
+  env: SigningEnv,
+  state: SigningRequest
+): Promise<Response> {
+  const bytes = await readIosVerification(env, state);
+  if (!bytes) return gone();
+  try {
+    const parsed = iosVerificationSchema.safeParse(JSON.parse(new TextDecoder().decode(bytes)));
+    if (!parsed.success || parsed.data.request_id !== state.id) return gone();
+    const report = parsed.data;
+    return dataResponse({
+      teamId: report.team_id,
+      bundleId: report.bundle_id,
+      version: report.version,
+      sha256: report.files[0].sha256,
+    });
+  } catch {
+    return gone();
+  }
+}
+
+const xml = (value: string) => value.replace(/[<>&"']/g, (char) => `&#${char.charCodeAt(0)};`);
+
+async function installManifest(
+  env: SigningEnv,
+  state: SigningRequest,
+  fileUrl: string
+): Promise<Response> {
+  const bytes = await readIosVerification(env, state);
   if (!bytes) return gone();
   const verification = iosVerification.parse(JSON.parse(new TextDecoder().decode(bytes)));
   const body = `<?xml version="1.0" encoding="UTF-8"?>
@@ -285,7 +315,7 @@ export async function handleSharedSigning(request: Request, env: SigningEnv): Pr
   if (!valid) return errorResponse(404, "not_found", "Signing output was not found.");
   const state = await signingRequestState(env, ownerId, repositoryId, requestId);
   if (!state || !signingOutputAvailable(state)) return gone();
-  if (file === "file") return signingArtifactResponse(env, state);
+  if (file === "file") return signingArtifactResponse(env, state, "file");
   if (state.stage !== "ios_sign")
     return errorResponse(404, "not_found", "Signing output was not found.");
   const base = `${url.origin}/api/actions${url.pathname.replace(/[^/]+$/, "")}`;

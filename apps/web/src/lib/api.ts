@@ -1,8 +1,10 @@
 import type { MergeCandidate } from "../../../../packages/contracts/src/merge-candidates";
 import type { MergeRequirements } from "../../../../packages/contracts/src/merge-requirements";
 import type { PublicProfile } from "../../../../packages/contracts/src/profiles";
+import { SigningIosDistributionSchema } from "../../../../packages/contracts/src/signing";
 import type {
   SigningAcceptedResponse,
+  SigningIosDistribution,
   SigningIpaUploadInput,
   SigningRequest,
   SigningRequestEntry,
@@ -752,6 +754,10 @@ export const api = {
       "/api/actions/signing/requests?recent=1",
       { signal }
     ),
+  signingIosDistribution: (requestId: string, repositoryId: string) =>
+    request<unknown>(
+      `/api/actions/signing/requests/${encodeURIComponent(requestId)}/ios-distribution?repositoryId=${encodeURIComponent(repositoryId)}`
+    ).then((data): SigningIosDistribution => SigningIosDistributionSchema.parse(data)),
   signingRequestStatus: (repositoryId: string, id: string) =>
     request<SigningRequest>(
       `/api/actions/signing/requests/${encodeURIComponent(id)}?repositoryId=${encodeURIComponent(repositoryId)}`
@@ -787,7 +793,7 @@ export const api = {
       { method: "POST" }
     ),
   signingDownloadUrl: (repositoryId: string, id: string) =>
-    signingPath(`/requests/${encodeURIComponent(id)}/download`, repositoryId),
+    signingPath(`/requests/${encodeURIComponent(id)}/download`, repositoryId) + "&format=file",
   retrySigningRequest: (repositoryId: string, id: string, runId: string | null) =>
     request<SigningRequest>(
       `/api/actions/signing/requests/${encodeURIComponent(id)}/retry?repositoryId=${encodeURIComponent(repositoryId)}`,

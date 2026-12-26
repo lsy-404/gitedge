@@ -1,5 +1,24 @@
 export const settingsMessages = {
   "zh-CN": {
+    iosDistribution: "分发",
+    iosDistributionMode: "分发方式",
+    iosDistributionMode_development: "开发",
+    "iosDistributionMode_ad-hoc": "Ad Hoc",
+    "iosDistributionMode_testflight-internal": "TestFlight 内测",
+    "iosDistributionMode_testflight-external": "TestFlight 外测",
+    "iosDistributionMode_app-store": "App Store",
+    iosDistributionHint_development: "使用已签名的 IPA 安装到注册设备。",
+    "iosDistributionHint_ad-hoc": "需要原始 Xcode 归档，导出供注册设备安装的 IPA。",
+    "iosDistributionHint_testflight-internal": "使用原始 Xcode 归档上传，构建仅供内部测试。",
+    "iosDistributionHint_testflight-external":
+      "使用原始 Xcode 归档上传。随后在 App Store Connect 中设置外测组并提交测试审核。",
+    "iosDistributionHint_app-store": "需要原始 Xcode 归档，导出 App Store 分发 IPA，不上传。",
+    iosDistributionConfig: "下载配置",
+    iosDistributionIpa: "下载已签 IPA",
+    iosDistributionTool: "下载工具",
+    iosDistributionCommandHint:
+      "在已登录 Xcode 的 Mac 上运行。把示例文件名换成本机路径，原始归档保留在本机。",
+    iosDistributionCopyCommand: "复制命令",
     settingsCodeSigning: "代码签名",
     codeSigningDescription: "查看最近的签名请求与进度。签名配置和证书在 Runners 中管理。",
     codeSigningEmpty: "还没有签名请求。",
@@ -166,6 +185,28 @@ export const settingsMessages = {
     organizationMemberRemoveError: "无法移除此成员。",
   },
   en: {
+    iosDistribution: "Distribute",
+    iosDistributionMode: "Distribution method",
+    iosDistributionMode_development: "Development",
+    "iosDistributionMode_ad-hoc": "Ad Hoc",
+    "iosDistributionMode_testflight-internal": "TestFlight internal",
+    "iosDistributionMode_testflight-external": "TestFlight external",
+    "iosDistributionMode_app-store": "App Store",
+    iosDistributionHint_development: "Install the signed IPA on registered devices.",
+    "iosDistributionHint_ad-hoc":
+      "Use the original Xcode archive to export an IPA for registered devices.",
+    "iosDistributionHint_testflight-internal":
+      "Upload the original Xcode archive for internal testing only.",
+    "iosDistributionHint_testflight-external":
+      "Upload using the original Xcode archive. Set up an external group and submit for beta review in App Store Connect.",
+    "iosDistributionHint_app-store":
+      "Use the original Xcode archive to export an App Store IPA without uploading.",
+    iosDistributionConfig: "Download configuration",
+    iosDistributionIpa: "Download signed IPA",
+    iosDistributionTool: "Download tool",
+    iosDistributionCommandHint:
+      "On a Mac signed in to Xcode, replace the sample filenames with local paths. The original archive stays on this Mac.",
+    iosDistributionCopyCommand: "Copy command",
     settingsCodeSigning: "Code signing",
     codeSigningDescription:
       "Recent signing requests and their progress. Manage signing profiles and certificates under Runners.",

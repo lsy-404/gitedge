@@ -27,6 +27,7 @@ import { createLogger } from "../../../../src/worker/common/logger";
 import { SigningCoordinator, coordinator, previousStage } from "./coordinator";
 import {
   signingArtifactResponse,
+  signingIosDistributionResponse,
   signingObjectKey,
   signingOutputAvailable,
   signingRequestState,
@@ -1148,7 +1149,15 @@ export async function handleSigningRoute(
       await coordinator(env, user.id).releaseResult(state.id, user.id, repository.id);
       return dataResponse({ deleted: true });
     }
-    if (request.method === "GET" && path.length === 4 && path[3] === "download") {
+    if (
+      request.method === "GET" &&
+      path.length === 4 &&
+      (path[3] === "download" || path[3] === "ios-distribution")
+    ) {
+      if (path[3] === "ios-distribution") {
+        const denied = humanSessionError(user);
+        if (denied) return denied;
+      }
       const repoParam = url.searchParams.get("repositoryId");
       if (!repoParam) return errorResponse(400, "bad_request", "repositoryId is required.");
       const repository = await ownedRunnerRepository(env, user.id, repoParam);
@@ -1161,7 +1170,15 @@ export async function handleSigningRoute(
         await coordinator(env, user.id).releaseResult(state.id, user.id, repository.id);
         return errorResponse(410, "gone", "Signing output is no longer available.");
       }
-      return signingArtifactResponse(env, state);
+      if (path[3] === "ios-distribution")
+        return state.stage === "ios_sign" && state.platform === "ios"
+          ? signingIosDistributionResponse(env, state)
+          : errorResponse(404, "not_found", "Signing output was not found.");
+      return signingArtifactResponse(
+        env,
+        state,
+        url.searchParams.get("format") === "file" ? "file" : "archive"
+      );
     }
     return errorResponse(405, "method_not_allowed", "Signing operation is not supported.");
   } catch (error) {
@@ -1228,9 +1245,6 @@ export async function handleSigningRoute(
       phase,
       code: errorCode,
       errorType,
-      ...(errorCode === "unclassified" && {
-        detail: message.replace(/[\x00-\x1f\x7f-\x9f]+/g, " ").slice(0, 200),
-      }),
     });
     return errorResponse(503, "signing_unavailable", "Signing service is unavailable.");
   }

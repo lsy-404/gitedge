@@ -19,6 +19,28 @@ export const SigningStageSchema = z.enum([
 ]);
 export type SigningStage = z.infer<typeof SigningStageSchema>;
 
+export const SigningIosDistributionModeSchema = z.enum([
+  "development",
+  "ad-hoc",
+  "testflight-internal",
+  "testflight-external",
+  "app-store",
+]);
+export type SigningIosDistributionMode = z.infer<typeof SigningIosDistributionModeSchema>;
+
+export const SigningIosDistributionSchema = z
+  .object({
+    teamId: z.string().regex(/^[A-Z0-9]{10}$/),
+    bundleId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/),
+    version: z
+      .string()
+      .regex(/^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/)
+      .max(64),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .strict();
+export type SigningIosDistribution = z.infer<typeof SigningIosDistributionSchema>;
+
 export const SIGNING_PUBLISH_INPUT_TEMPLATES = [
   "sourceRunId",
   "sourceCommitOid",
