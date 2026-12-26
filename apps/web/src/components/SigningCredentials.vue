@@ -153,12 +153,17 @@ onUnmounted(() => controller?.abort());
 .credentials-list li:first-child {
   border-top: 0;
 }
+.credentials-list li > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .credentials-list .row-meta {
   display: inline-flex;
   margin: 0 0 0 var(--space-3);
 }
 .credentials-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
 }

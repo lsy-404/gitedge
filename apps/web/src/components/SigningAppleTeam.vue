@@ -271,6 +271,7 @@ onUnmounted(() => controller?.abort());
   display: grid;
   gap: var(--space-4);
   padding: var(--space-4);
+  min-width: 0;
 }
 .team-card h3 {
   margin: 0;
@@ -320,6 +321,10 @@ onUnmounted(() => controller?.abort());
 .team-list li:first-child {
   border-top: 0;
 }
+.team-list li > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .team-list .row-meta {
   display: inline-flex;
   margin: 0 0 0 var(--space-3);
@@ -333,6 +338,7 @@ onUnmounted(() => controller?.abort());
 }
 .team-profile-upload :deep(.text-field) {
   flex: 1 1 14rem;
+  min-width: 0;
   width: auto;
 }
 .file-button {

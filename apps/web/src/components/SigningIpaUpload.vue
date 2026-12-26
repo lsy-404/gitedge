@@ -207,6 +207,7 @@ onUnmounted(() => {
 <style scoped>
 .ipa-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   padding: var(--space-4);
 }
@@ -216,14 +217,26 @@ onUnmounted(() => {
 }
 .ipa-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
   gap: var(--space-3);
-  max-width: 38rem;
+}
+.ipa-form > *,
+.ipa-file input {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 1050px) {
+  .ipa-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .ipa-form > button {
   justify-self: start;
 }
 .ipa-file {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
 }
 .ipa-status {

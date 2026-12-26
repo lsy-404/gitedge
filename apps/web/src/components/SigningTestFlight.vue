@@ -1,0 +1,233 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watchEffect } from "vue";
+import { useI18n } from "vue-i18n";
+import { FluentButton } from "@platform-kit/fluent/vue";
+import type { SigningRequest, SigningTestFlight } from "../../../../packages/contracts/src/signing";
+import { ApiError, api, errorMessage } from "../lib/api";
+import { useReauthRetry } from "../lib/reauth";
+import AppIcon from "./AppIcon.vue";
+import NoticeBar from "./NoticeBar.vue";
+import ReauthPrompt from "./ReauthPrompt.vue";
+import StatusState from "./StatusState.vue";
+
+const props = defineProps<{ request: SigningRequest }>();
+const emit = defineEmits<{ close: []; locked: [value: boolean] }>();
+const { t, d } = useI18n();
+const reauth = useReauthRetry();
+const testFlight = ref<SigningTestFlight | null>(null);
+const testFlightBusy = ref("");
+const testFlightError = ref("");
+const locked = computed(() => !!testFlightBusy.value || !!reauth.pending.value);
+watchEffect(() => emit("locked", locked.value));
+
+const testFlightErrorKeys: Record<string, string> = {
+  apple_connect_missing: "testFlightErrorMissing",
+  apple_connect_unauthorized: "testFlightErrorUnauthorized",
+  apple_connect_unavailable: "testFlightErrorUnavailable",
+  apple_connect_rejected: "testFlightErrorRejected",
+  apple_connect_response_invalid: "testFlightErrorInvalid",
+  testflight_app_missing: "testFlightErrorAppMissing",
+  testflight_build_unavailable: "testFlightErrorBuildUnavailable",
+  testflight_group_unavailable: "testFlightErrorGroupUnavailable",
+};
+
+function flightError(cause: unknown): string {
+  const key = cause instanceof ApiError && cause.code ? testFlightErrorKeys[cause.code] : undefined;
+  return key ? t(key) : errorMessage(cause, t);
+}
+
+const flightStateKeys: Record<string, string> = {
+  PROCESSING: "testFlightState_PROCESSING",
+  VALID: "testFlightState_VALID",
+  FAILED: "testFlightState_FAILED",
+  INVALID: "testFlightState_INVALID",
+  PROCESSING_EXCEPTION: "testFlightState_PROCESSING_EXCEPTION",
+  MISSING_EXPORT_COMPLIANCE: "testFlightState_MISSING_EXPORT_COMPLIANCE",
+  IN_EXPORT_COMPLIANCE_REVIEW: "testFlightState_IN_EXPORT_COMPLIANCE_REVIEW",
+  READY_FOR_BETA_TESTING: "testFlightState_READY_FOR_BETA_TESTING",
+  IN_BETA_TESTING: "testFlightState_IN_BETA_TESTING",
+  EXPIRED: "testFlightState_EXPIRED",
+  READY_FOR_BETA_SUBMISSION: "testFlightState_READY_FOR_BETA_SUBMISSION",
+  WAITING_FOR_BETA_REVIEW: "testFlightState_WAITING_FOR_BETA_REVIEW",
+  IN_BETA_REVIEW: "testFlightState_IN_BETA_REVIEW",
+  BETA_REJECTED: "testFlightState_BETA_REJECTED",
+  BETA_APPROVED: "testFlightState_BETA_APPROVED",
+  NOT_APPLICABLE: "testFlightState_NOT_APPLICABLE",
+};
+
+function flightState(state: string | null): string {
+  if (!state) return t("testFlightUnknown");
+  const key = flightStateKeys[state];
+  return key ? t(key) : state;
+}
+
+async function load(): Promise<void> {
+  if (locked.value) return;
+  const { repositoryId, profile, id } = props.request;
+  testFlightBusy.value = id;
+  testFlightError.value = "";
+  try {
+    testFlight.value = await api.signingTestFlight(repositoryId, profile);
+  } catch (cause) {
+    testFlight.value = null;
+    testFlightError.value = flightError(cause);
+  } finally {
+    testFlightBusy.value = "";
+  }
+}
+
+async function prepareTestFlight(appId: string, buildId: string): Promise<void> {
+  const current = testFlight.value;
+  if (
+    locked.value ||
+    current?.appId !== appId ||
+    !current.builds.some((build) => build.id === buildId && build.canPrepare)
+  )
+    return;
+  testFlightBusy.value = buildId;
+  testFlightError.value = "";
+  const { repositoryId, profile } = props.request;
+  try {
+    testFlight.value = await api.signingTestFlight(repositoryId, profile, { appId, buildId });
+  } catch (cause) {
+    if (reauth.intercept(cause, () => prepareTestFlight(appId, buildId))) return;
+    testFlightError.value = flightError(cause);
+  } finally {
+    testFlightBusy.value = "";
+  }
+}
+
+onMounted(load);
+</script>
+
+<template>
+  <section class="box distribution-panel" :aria-label="t('testFlightOpen')">
+    <div class="box-header">
+      <strong>TestFlight</strong>
+      <div class="settings-actions box-header-end">
+        <FluentButton
+          type="button"
+          size="small"
+          tone="subtle"
+          :disabled="locked"
+          :busy="testFlightBusy === request.id"
+          @click="load"
+          >{{ t("refresh") }}</FluentButton
+        >
+        <FluentButton
+          type="button"
+          size="small"
+          tone="subtle"
+          :disabled="locked"
+          @click="emit('close')"
+          >{{ t("close") }}</FluentButton
+        >
+      </div>
+    </div>
+    <StatusState v-if="!testFlight && !testFlightError" :loading="true" />
+    <div v-else class="distribution-content">
+      <NoticeBar v-if="testFlightError" intent="error">{{ testFlightError }}</NoticeBar>
+      <template v-if="reauth.pending.value">
+        <ReauthPrompt @confirmed="reauth.confirmed" />
+        <FluentButton type="button" @click="reauth.pending.value = null">{{
+          t("cancel")
+        }}</FluentButton>
+      </template>
+      <template v-if="testFlight">
+        <p class="row-meta">{{ t("testFlightLatest") }}</p>
+        <div class="flight-app">
+          <strong>{{ testFlight.bundleId }}</strong>
+          <a
+            :href="`https://appstoreconnect.apple.com/apps/${encodeURIComponent(testFlight.appId)}/testflight/ios`"
+            target="_blank"
+            rel="noopener noreferrer"
+            >{{ t("testFlightApple") }} <AppIcon name="external" :size="14"
+          /></a>
+        </div>
+        <p v-if="!testFlight.builds.length">{{ t("testFlightEmpty") }}</p>
+        <div v-for="build in testFlight.builds" :key="build.id" class="flight-build">
+          <strong class="flight-full">{{
+            t("testFlightVersionBuild", { version: build.version, build: build.build })
+          }}</strong>
+          <div>
+            {{ t("testFlightProcessing", { state: flightState(build.processingState) }) }}
+          </div>
+          <div>
+            {{
+              t("testFlightInternalState", {
+                state: flightState(build.internalState),
+              })
+            }}
+          </div>
+          <div v-if="!build.internalOnly && build.externalState">
+            {{ t("testFlightExternalState", { state: flightState(build.externalState) }) }}
+          </div>
+          <div>
+            {{ build.internalOnly ? t("testFlightInternalOnly") : t("testFlightNotInternalOnly") }}
+          </div>
+          <div>
+            {{
+              build.expired
+                ? t("testFlightExpired")
+                : build.expirationDate
+                  ? t("testFlightExpires", { date: d(Date.parse(build.expirationDate), "long") })
+                  : t("testFlightNoExpiration")
+            }}
+          </div>
+          <div>
+            {{
+              t("testFlightGroups", {
+                groups: build.groups.join(", ") || t("testFlightNoGroups"),
+              })
+            }}
+          </div>
+          <template v-if="build.canPrepare"
+            ><p class="flight-full">{{ t("testFlightPrepareHint") }}</p>
+            <FluentButton
+              type="button"
+              :busy="testFlightBusy === build.id"
+              :disabled="locked"
+              @click="prepareTestFlight(testFlight.appId, build.id)"
+              >{{ t("testFlightPrepare") }}</FluentButton
+            ></template
+          >
+        </div>
+      </template>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.distribution-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-4);
+  overflow-wrap: anywhere;
+}
+.distribution-content p {
+  margin: 0;
+}
+.flight-app,
+.flight-app a,
+.box-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.flight-app {
+  justify-content: space-between;
+}
+.flight-build {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  justify-items: start;
+  gap: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border-muted);
+  padding-top: var(--space-3);
+}
+.flight-full {
+  grid-column: 1 / -1;
+}
+</style>

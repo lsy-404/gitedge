@@ -2,7 +2,6 @@
 import { useI18n } from "vue-i18n";
 import AppIcon from "./AppIcon.vue";
 
-/** `active` is an account section key or "agents". */
 defineProps<{ active: string }>();
 const { t } = useI18n();
 const items = [
@@ -16,7 +15,6 @@ const items = [
   { key: "sessions", label: "settingsSessions", icon: "clock" },
   { key: "usage", label: "settingsUsage", icon: "activity" },
   { key: "runners", label: "runnerDashboardTitle", icon: "activity" },
-  { key: "code-signing", label: "settingsCodeSigning", icon: "shield" },
   { key: "activity", label: "settingsActivity", icon: "clock" },
   { key: "data", label: "settingsData", icon: "download" },
   { key: "connections", label: "settingsConnections", icon: "link" },

@@ -634,7 +634,10 @@ async function handleSite(request: Request, env: GatewayEnv, match: SiteMatch): 
 export async function handleGatewayRequest(request: Request, env: GatewayEnv): Promise<Response> {
   const url = new URL(request.url);
   if (url.hostname === env.SIGNING_HOST && env.GATEWAY_HOST) {
-    return Response.redirect(`https://${env.GATEWAY_HOST}/settings/account?section=runners`, 303);
+    return Response.redirect(
+      `https://${env.GATEWAY_HOST}/settings/account?section=code-signing`,
+      303
+    );
   }
   const suffixlessGit = /^\/([^/]+)\/([^/]+)\/(info\/refs|git-upload-pack|git-receive-pack)$/.exec(
     url.pathname

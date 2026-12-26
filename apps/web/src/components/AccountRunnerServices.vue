@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, useTemplateRef } from "vue";
+import { computed, onMounted, onUnmounted, ref, useTemplateRef } from "vue";
 import { useI18n } from "vue-i18n";
-import { RouterLink, useRouter } from "vue-router";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import { FluentButton } from "@platform-kit/fluent/vue";
 import type { SigningProfileMetadata } from "../../../../packages/contracts/src/signing";
 import type { Repository } from "../lib/api";
 import { api, errorMessage } from "../lib/api";
-import NoticeBar from "./NoticeBar.vue";
+import AppIcon from "./AppIcon.vue";
 import StatusState from "./StatusState.vue";
 import AccountRunnerAccess from "./AccountRunnerAccess.vue";
 import AccountRunnerSigningProfiles from "./AccountRunnerSigningProfiles.vue";
@@ -18,7 +18,17 @@ import SigningTrustedSources from "./SigningTrustedSources.vue";
 
 const { t } = useI18n();
 const router = useRouter();
-const emit = defineEmits<{ loaded: [repository: Repository | null] }>();
+const route = useRoute();
+defineProps<{ manage: boolean; upload: boolean }>();
+const groups = [
+  { key: "profiles", label: "runnerProfileGroup" },
+  { key: "apple", label: "signingAppleTitle" },
+  { key: "credentials", label: "runnerAccessGroup" },
+  { key: "repository", label: "runnerServiceRepository" },
+] as const;
+const group = computed(
+  () => groups.find((item) => item.key === route.query.group)?.key ?? "profiles"
+);
 const repository = ref<Repository | null>(null);
 const profileList = useTemplateRef("profileList");
 const profiles = ref<SigningProfileMetadata[]>([]);
@@ -50,10 +60,7 @@ async function load(): Promise<void> {
   error.value = "";
   try {
     const result = await api.accountRunner(current.signal);
-    if (!current.signal.aborted) {
-      repository.value = result.repository;
-      emit("loaded", result.repository);
-    }
+    if (!current.signal.aborted) repository.value = result.repository;
   } catch (cause) {
     if (!current.signal.aborted) error.value = errorMessage(cause, t);
   } finally {
@@ -67,7 +74,6 @@ async function create(): Promise<void> {
   error.value = "";
   try {
     repository.value = await api.createAccountRunner();
-    emit("loaded", repository.value);
     await router.push(repositoryPath("actions"));
   } catch (cause) {
     error.value = errorMessage(cause, t);
@@ -85,102 +91,108 @@ onUnmounted(() => {
 
 <template>
   <div class="account-runner-cards">
-    <section class="box account-runner-services" :aria-label="t('accountRunnerTitle')">
-      <header class="account-runner-services-header">
-        <div>
-          <h3>{{ t("accountRunnerTitle") }}</h3>
-          <p>{{ t("accountRunnerDescription") }}</p>
-        </div>
-        <FluentButton
-          v-if="!loading && !repository && !error"
-          type="button"
-          :busy="creating"
-          :disabled="creating"
-          @click="create"
-          >{{ t("accountRunnerCreate") }}</FluentButton
-        >
-        <FluentButton
-          v-else-if="error && !repository"
-          type="button"
-          tone="subtle"
-          :busy="loading"
-          @click="load"
-          >{{ t("retry") }}</FluentButton
-        >
-      </header>
-
-      <div v-if="loading" class="box"><StatusState :loading="true" /></div>
-      <NoticeBar v-else-if="error" intent="error">{{ error }}</NoticeBar>
-      <div v-else-if="repository" class="account-runner-service-state">
-        <div>
-          <strong>{{ repository.owner }}/{{ repository.name }}</strong>
-          <p>{{ t("accountRunnerPrivateLock") }}</p>
-        </div>
-        <nav :aria-label="t('accountRunnerLinks')">
-          <RouterLink class="btn btn-sm" :to="repositoryPath('code')">{{
-            t("accountRunnerOpenCode")
-          }}</RouterLink>
-          <RouterLink class="btn btn-sm" :to="repositoryPath('actions')">{{
-            t("accountRunnerOpenActions")
-          }}</RouterLink>
-          <RouterLink class="btn btn-sm" :to="workflowDirectoryPath()">{{
-            t("accountRunnerEditWorkflows")
-          }}</RouterLink>
-          <RouterLink class="btn btn-sm" :to="repositoryPath('settings')">{{
-            t("accountRunnerSettings")
-          }}</RouterLink>
-        </nav>
-        <p class="muted">{{ t("accountRunnerServiceScope") }}</p>
-      </div>
-      <p v-else class="empty-state">{{ t("accountRunnerEmpty") }}</p>
+    <section
+      v-if="!repository"
+      class="box account-runner-services"
+      :aria-label="t('accountRunnerTitle')"
+    >
+      <StatusState v-if="loading" :loading="true" />
+      <StatusState v-else-if="error" :error="error" @retry="load" />
+      <template v-else>
+        <h3>{{ t("accountRunnerTitle") }}</h3>
+        <p>{{ t("accountRunnerEmpty") }}</p>
+        <FluentButton type="button" :busy="creating" :disabled="creating" @click="create">
+          {{ t("accountRunnerCreate") }}
+        </FluentButton>
+      </template>
     </section>
-    <template v-if="repository">
-      <AccountRunnerAccess :repository-id="repository.id" />
-      <SigningApplications :repository-id="repository.id" @decided="profileList?.refresh()" />
-      <AccountRunnerSigningProfiles
-        ref="profileList"
-        :repository-id="repository.id"
-        @loaded="profiles = $event"
-      />
-      <SigningTrustedSources :repository-id="repository.id" />
-      <SigningCredentials :repository-id="repository.id" />
-      <SigningAppleTeam :repository-id="repository.id" :profiles="profiles" />
-      <SigningIpaUpload :repository-id="repository.id" />
+    <template v-else>
+      <SigningIpaUpload v-show="upload" :repository-id="repository.id" />
+      <template v-if="manage">
+        <div class="settings-actions" role="group" :aria-label="t('runnerTab_services')">
+          <FluentButton
+            v-for="item in groups"
+            :key="item.key"
+            type="button"
+            size="small"
+            :aria-pressed="group === item.key"
+            @click="router.replace({ query: { ...route.query, group: item.key } })"
+          >
+            {{ t(item.label) }}
+          </FluentButton>
+        </div>
+        <div v-show="group === 'profiles'" class="account-runner-cards">
+          <SigningApplications :repository-id="repository.id" @decided="profileList?.refresh()" />
+          <AccountRunnerSigningProfiles
+            ref="profileList"
+            :repository-id="repository.id"
+            @loaded="profiles = $event"
+          />
+        </div>
+        <SigningAppleTeam
+          v-if="group === 'apple'"
+          :repository-id="repository.id"
+          :profiles="profiles"
+        />
+        <template v-if="group === 'credentials'">
+          <SigningCredentials :repository-id="repository.id" />
+          <SigningTrustedSources :repository-id="repository.id" />
+          <AccountRunnerAccess :repository-id="repository.id" />
+        </template>
+        <section
+          v-show="group === 'repository'"
+          class="box account-runner-services"
+          :aria-label="t('runnerServiceRepository')"
+        >
+          <h3><AppIcon name="lock" /> {{ repository.owner }}/{{ repository.name }}</h3>
+          <p>{{ t("accountRunnerDescription") }}</p>
+          <p class="row-meta">{{ t("accountRunnerPrivateLock") }}</p>
+          <nav class="settings-actions" :aria-label="t('accountRunnerLinks')">
+            <RouterLink class="btn btn-sm" :to="repositoryPath('code')">{{
+              t("accountRunnerOpenCode")
+            }}</RouterLink>
+            <RouterLink class="btn btn-sm" :to="repositoryPath('actions')">{{
+              t("accountRunnerOpenActions")
+            }}</RouterLink>
+            <RouterLink class="btn btn-sm" :to="workflowDirectoryPath()">{{
+              t("accountRunnerEditWorkflows")
+            }}</RouterLink>
+            <RouterLink class="btn btn-sm" :to="repositoryPath('settings')">{{
+              t("accountRunnerSettings")
+            }}</RouterLink>
+          </nav>
+          <p class="row-meta">{{ t("accountRunnerServiceScope") }}</p>
+        </section>
+      </template>
     </template>
   </div>
 </template>
 
 <style scoped>
-.account-runner-cards {
-  display: grid;
-  gap: var(--space-4);
-}
-
+.account-runner-cards,
 .account-runner-services {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  min-width: 0;
+}
+.account-runner-services {
+  gap: var(--space-3);
+  justify-items: start;
   padding: var(--space-4);
+  overflow-wrap: anywhere;
 }
-
-.account-runner-services-header,
-.account-runner-service-state {
+.account-runner-services h3,
+.account-runner-services p {
+  margin: 0;
+}
+.account-runner-services h3 {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
+  align-items: center;
+  gap: var(--space-2);
 }
-
-.account-runner-services-header h3,
-.account-runner-services-header p,
-.account-runner-service-state p {
-  margin-top: 0;
-}
-
-.account-runner-service-state {
-  flex-direction: column;
-}
-
-.account-runner-service-state nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
+.account-runner-services .btn {
+  height: auto;
+  white-space: normal;
 }
 </style>

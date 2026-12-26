@@ -120,16 +120,25 @@ onUnmounted(() => controller?.abort());
 }
 .trusted-list {
   display: grid;
-  gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .trusted-list li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border-muted);
+}
+.trusted-list li:first-child {
+  border-top: 0;
+}
+.trusted-list li > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .trusted-list .row-meta {
   display: inline-flex;
@@ -144,6 +153,7 @@ onUnmounted(() => controller?.abort());
 }
 .trusted-form :deep(.text-field) {
   flex: 1 1 14rem;
+  min-width: 0;
   width: auto;
 }
 </style>

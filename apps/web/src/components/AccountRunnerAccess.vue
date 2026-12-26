@@ -163,8 +163,13 @@ onMounted(() => void refresh());
   justify-content: space-between;
   gap: var(--space-3);
 }
+.token-row > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .token-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
 }
 .token-form {
@@ -172,5 +177,10 @@ onMounted(() => void refresh());
   justify-items: start;
   gap: var(--space-3);
   max-width: 38rem;
+  min-width: 0;
+}
+.token-form :deep(.text-field) {
+  min-width: 0;
+  max-width: 100%;
 }
 </style>

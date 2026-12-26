@@ -1,203 +1,102 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRoute, useRouter } from "vue-router";
 import { FluentButton } from "@platform-kit/fluent/vue";
 import {
   SIGNING_RETENTION_MS,
   SIGNING_UPLOAD_SOURCE,
-  SigningIosDistributionModeSchema,
+  SigningRequestStateSchema,
+  type SigningRequestEntry,
+  type SigningRequest,
 } from "../../../../packages/contracts/src/signing";
-import type {
-  SigningRequestEntry,
-  SigningRequest,
-  SigningIosDistribution,
-  SigningIosDistributionMode,
-  SigningTestFlight,
-} from "../../../../packages/contracts/src/signing";
-import { ApiError, api, errorMessage } from "../lib/api";
-import { useReauthRetry } from "../lib/reauth";
+import { api, errorMessage } from "../lib/api";
 import type { BadgeTone } from "../lib/tasks";
+import AppIcon from "./AppIcon.vue";
 import NoticeBar from "./NoticeBar.vue";
-import ReauthPrompt from "./ReauthPrompt.vue";
 import SelectField from "./SelectField.vue";
+import SigningDistribution from "./SigningDistribution.vue";
+import SigningTestFlight from "./SigningTestFlight.vue";
 import StatusBadge from "./StatusBadge.vue";
 import StatusState from "./StatusState.vue";
 
+type Detail = { id: string; kind: "flight" | "distribution" };
+
 const { t, d } = useI18n();
+const route = useRoute();
+const router = useRouter();
+const profile = computed(() =>
+  typeof route.query.profile === "string" ? route.query.profile : ""
+);
 const entries = ref<SigningRequestEntry[]>([]);
 const truncated = ref(false);
 const loading = ref(true);
 const error = ref("");
-const reauth = useReauthRetry();
-const testFlight = ref<{ request: SigningRequest; data: SigningTestFlight } | null>(null);
-const testFlightBusy = ref("");
-const testFlightError = ref("");
-const testFlightPanel = ref<HTMLElement>();
-const testFlightErrorKeys: Record<string, string> = {
-  apple_connect_missing: "testFlightErrorMissing",
-  apple_connect_unauthorized: "testFlightErrorUnauthorized",
-  apple_connect_unavailable: "testFlightErrorUnavailable",
-  apple_connect_rejected: "testFlightErrorRejected",
-  apple_connect_response_invalid: "testFlightErrorInvalid",
-  testflight_app_missing: "testFlightErrorAppMissing",
-  testflight_build_unavailable: "testFlightErrorBuildUnavailable",
-  testflight_group_unavailable: "testFlightErrorGroupUnavailable",
-};
-
-function flightError(cause: unknown): string {
-  const key = cause instanceof ApiError && cause.code ? testFlightErrorKeys[cause.code] : undefined;
-  return key ? t(key) : errorMessage(cause, t);
-}
-
-const flightStateKeys: Record<string, string> = {
-  PROCESSING: "testFlightState_PROCESSING",
-  VALID: "testFlightState_VALID",
-  FAILED: "testFlightState_FAILED",
-  INVALID: "testFlightState_INVALID",
-  PROCESSING_EXCEPTION: "testFlightState_PROCESSING_EXCEPTION",
-  MISSING_EXPORT_COMPLIANCE: "testFlightState_MISSING_EXPORT_COMPLIANCE",
-  IN_EXPORT_COMPLIANCE_REVIEW: "testFlightState_IN_EXPORT_COMPLIANCE_REVIEW",
-  READY_FOR_BETA_TESTING: "testFlightState_READY_FOR_BETA_TESTING",
-  IN_BETA_TESTING: "testFlightState_IN_BETA_TESTING",
-  EXPIRED: "testFlightState_EXPIRED",
-  READY_FOR_BETA_SUBMISSION: "testFlightState_READY_FOR_BETA_SUBMISSION",
-  WAITING_FOR_BETA_REVIEW: "testFlightState_WAITING_FOR_BETA_REVIEW",
-  IN_BETA_REVIEW: "testFlightState_IN_BETA_REVIEW",
-  BETA_REJECTED: "testFlightState_BETA_REJECTED",
-  BETA_APPROVED: "testFlightState_BETA_APPROVED",
-  NOT_APPLICABLE: "testFlightState_NOT_APPLICABLE",
-};
-
-function flightState(state: string | null): string {
-  if (!state) return t("testFlightUnknown");
-  const key = flightStateKeys[state];
-  return key ? t(key) : state;
-}
-
-async function openTestFlight(request: SigningRequest): Promise<void> {
-  if (testFlightBusy.value || reauth.pending.value) return;
-  testFlightBusy.value = request.id;
-  testFlightError.value = "";
-  testFlight.value = null;
-  try {
-    const data = await api.signingTestFlight(request.repositoryId, request.profile);
-    testFlight.value = { request, data };
-  } catch (cause) {
-    testFlightError.value = flightError(cause);
-  } finally {
-    testFlightBusy.value = "";
-    await nextTick();
-    testFlightPanel.value?.focus({ preventScroll: true });
-    testFlightPanel.value?.scrollIntoView({ block: "nearest" });
-  }
-}
-
-async function prepareTestFlight(
-  request: SigningRequest,
-  appId: string,
-  buildId: string
-): Promise<void> {
-  const current = testFlight.value;
-  if (
-    testFlightBusy.value ||
-    !current ||
-    current.request.id !== request.id ||
-    current.data.appId !== appId ||
-    !current.data.builds.some((build) => build.id === buildId && build.canPrepare)
-  )
-    return;
-  testFlightBusy.value = buildId;
-  testFlightError.value = "";
-  try {
-    const data = await api.signingTestFlight(request.repositoryId, request.profile, {
-      appId,
-      buildId,
-    });
-    if (testFlight.value?.request.id === request.id && testFlight.value.data.appId === appId)
-      testFlight.value = { request, data };
-  } catch (cause) {
-    if (reauth.intercept(cause, () => prepareTestFlight(request, appId, buildId))) return;
-    testFlightError.value = flightError(cause);
-  } finally {
-    testFlightBusy.value = "";
-  }
-}
-const distribution = ref<{
-  request: SigningRequest;
-  share: string;
-  data: SigningIosDistribution;
-} | null>(null);
-const distributionLoading = ref("");
-const distributionMode = ref<SigningIosDistributionMode>("testflight-internal");
-const panel = ref<HTMLElement>();
-const copiedCommand = ref("");
-const distributionModes = SigningIosDistributionModeSchema.options;
-const distributionLabels = computed<Record<SigningIosDistributionMode, string>>(() => ({
-  development: t("iosDistributionMode_development"),
-  "ad-hoc": t("iosDistributionMode_ad-hoc"),
-  "testflight-internal": t("iosDistributionMode_testflight-internal"),
-  "testflight-external": t("iosDistributionMode_testflight-external"),
-  "app-store": t("iosDistributionMode_app-store"),
-}));
-const distributionHints = computed<Record<SigningIosDistributionMode, string>>(() => ({
-  development: t("iosDistributionHint_development"),
-  "ad-hoc": t("iosDistributionHint_ad-hoc"),
-  "testflight-internal": t("iosDistributionHint_testflight-internal"),
-  "testflight-external": t("iosDistributionHint_testflight-external"),
-  "app-store": t("iosDistributionHint_app-store"),
-}));
-const configName = computed(
-  () => `gitedge-ios-${distribution.value?.request.id}-${distributionMode.value}.json`
-);
-const distributionCommand = computed(() => {
-  const archive = distributionMode.value === "development" ? "" : " ORIGINAL.xcarchive";
-  const upload = distributionMode.value.startsWith("testflight-") ? " --upload" : "";
-  return `bash gitedge-ios.sh ${configName.value} APP.ipa${archive}${upload}`;
-});
+const search = ref("");
+const state = ref("");
+const detail = ref<Detail | null>(null);
+const locked = ref(false);
+let trigger: HTMLElement | null = null;
 let controller: AbortController | null = null;
 
-async function openDistribution(request: SigningRequest, share: string): Promise<void> {
-  if (distributionLoading.value) return;
-  distributionLoading.value = request.id;
-  distribution.value = null;
-  error.value = "";
-  try {
-    const data = await api.signingIosDistribution(request.id, request.repositoryId);
-    distributionMode.value = "testflight-internal";
-    copiedCommand.value = "";
-    distribution.value = { request, share, data };
-    await nextTick();
-    panel.value?.focus({ preventScroll: true });
-    panel.value?.scrollIntoView({ block: "nearest" });
-  } catch (cause) {
-    error.value = errorMessage(cause, t);
-  } finally {
-    distributionLoading.value = "";
-  }
-}
-
-function downloadDistribution(): void {
-  if (!distribution.value) return;
-  const blob = new Blob(
-    [JSON.stringify({ ...distribution.value.data, mode: distributionMode.value }, null, 2) + "\n"],
-    { type: "application/json" }
+const visibleEntries = computed(() => {
+  const term = search.value.trim().toLowerCase();
+  return entries.value.filter(
+    ({ request, submission }) =>
+      (!profile.value || request.profile === profile.value) &&
+      (!state.value || request.state === state.value) &&
+      (!term ||
+        [request.profile, submission.version, t(`runnerSigningPlatform_${request.platform}`)].some(
+          (value) => value.toLowerCase().includes(term)
+        ))
   );
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = configName.value;
-  link.click();
-  URL.revokeObjectURL(url);
+});
+
+function clearFilters(): void {
+  search.value = "";
+  state.value = "";
+  if (profile.value) void router.replace({ query: { section: "code-signing" } });
 }
 
-async function copyCommand(): Promise<void> {
-  try {
-    const command = distributionCommand.value;
-    await navigator.clipboard.writeText(command);
-    copiedCommand.value = command;
-  } catch {
-    error.value = t("copyFailed");
-  }
+watch([profile, search, state], () => {
+  detail.value = null;
+  locked.value = false;
+  trigger = null;
+});
+
+function supportsDistribution({ request, submission }: SigningRequestEntry): boolean {
+  return (
+    request.stage === "ios_sign" &&
+    request.state === "succeeded" &&
+    submission.sourceRepositoryId !== SIGNING_UPLOAD_SOURCE
+  );
+}
+
+function isOpen(id: string, kind: Detail["kind"]): boolean {
+  return detail.value?.id === id && detail.value.kind === kind;
+}
+
+function closeDetail(): void {
+  if (locked.value) return;
+  detail.value = null;
+  trigger?.focus({ preventScroll: true });
+  trigger = null;
+}
+
+async function toggleDetail(event: Event, id: string, kind: Detail["kind"]): Promise<void> {
+  if (locked.value || loading.value) return;
+  if (isOpen(id, kind)) return closeDetail();
+  trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  detail.value = { id, kind };
+  await nextTick();
+  const panel = document.getElementById("signing-detail");
+  panel?.focus({ preventScroll: true });
+  panel?.scrollIntoView({ block: "nearest" });
+}
+
+function linkLabel(request: SigningRequest): string {
+  if (copied.value === request.id) return t("codeSigningLinkCopied");
+  return request.stage === "ios_sign" ? t("codeSigningCopyInstallLink") : t("codeSigningCopyLink");
 }
 
 const TONES: Record<SigningRequest["state"], BadgeTone> = {
@@ -240,11 +139,9 @@ function availableUntil(request: SigningRequest): number | null {
 }
 
 async function load(): Promise<void> {
-  if (testFlightBusy.value || reauth.pending.value) return;
+  if (locked.value) return;
   controller?.abort();
-  distribution.value = null;
-  testFlight.value = null;
-  testFlightError.value = "";
+  detail.value = null;
   const current = new AbortController();
   controller = current;
   loading.value = true;
@@ -269,292 +166,259 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="settings-panel">
-    <header class="settings-header">
-      <div>
-        <h2>{{ t("settingsCodeSigning") }}</h2>
-        <p>{{ t("codeSigningDescription") }}</p>
-      </div>
-      <div class="settings-actions">
+  <section class="box signing-history" :aria-label="t('settingsCodeSigning')">
+    <div class="box-header">
+      <h3>{{ t("codeSigningHistory") }}</h3>
+      <span v-if="entries.length" class="tab-count" aria-live="polite">{{
+        visibleEntries.length
+      }}</span>
+      <div class="settings-actions box-header-end">
         <RouterLink
-          class="btn"
-          :to="{ path: '/settings/account', query: { section: 'runners' } }"
-          >{{ t("codeSigningManage") }}</RouterLink
+          class="btn btn-sm"
+          :to="{ path: '/settings/account', query: { section: 'runners', tab: 'services' } }"
         >
+          <AppIcon name="settings" :size="14" />{{ t("codeSigningManage") }}
+        </RouterLink>
         <FluentButton
           type="button"
           tone="subtle"
+          size="small"
           :busy="loading"
-          :disabled="!!testFlightBusy || !!reauth.pending.value"
+          :disabled="locked"
           @click="load"
         >
           {{ t("refresh") }}
         </FluentButton>
       </div>
-    </header>
-    <NoticeBar v-if="error" intent="error">{{ error }}</NoticeBar>
-    <div v-if="loading && !entries.length" class="box"><StatusState :loading="true" /></div>
-    <section
-      v-else-if="!error || entries.length"
-      class="box"
-      :aria-label="t('settingsCodeSigning')"
+    </div>
+    <div v-if="entries.length || profile" class="signing-filters">
+      <FluentButton
+        v-if="profile"
+        class="profile-filter"
+        size="small"
+        type="button"
+        :aria-label="t('codeSigningClear')"
+        :disabled="locked"
+        @click="clearFilters"
+      >
+        {{ profile }}<AppIcon name="close" :size="14" />
+      </FluentButton>
+      <label class="search-field">
+        <AppIcon name="search" />
+        <input
+          v-model="search"
+          type="search"
+          :disabled="locked"
+          :placeholder="t('codeSigningSearch')"
+          :aria-label="t('codeSigningSearch')"
+        />
+      </label>
+      <SelectField v-model="state" :disabled="locked" :label="t('codeSigningStatus')">
+        <option value="">{{ t("codeSigningAll") }}</option>
+        <option v-for="option in SigningRequestStateSchema.options" :key="option" :value="option">
+          {{ t(`codeSigningState_${option}`) }}
+        </option>
+      </SelectField>
+    </div>
+    <NoticeBar v-if="error && entries.length" intent="error">{{ error }}</NoticeBar>
+    <StatusState
+      v-if="!entries.length"
+      :loading="loading"
+      :error="error"
+      :empty="true"
+      @retry="load"
     >
-      <p v-if="!entries.length" class="settings-empty">{{ t("codeSigningEmpty") }}</p>
-      <ul v-else class="settings-list">
-        <li
-          v-for="{ request, submission, failure, share } in entries"
-          :key="request.id"
-          class="box-row settings-item"
-        >
-          <div class="settings-item-copy">
-            <div class="row-title">
-              {{ request.profile }}
-              <StatusBadge :tone="TONES[request.state]">{{
-                t(`codeSigningState_${request.state}`)
-              }}</StatusBadge>
-            </div>
-            <div class="row-meta">
-              <span>{{ t(`runnerSigningPlatform_${request.platform}`) }}</span>
-              <span>{{ t("codeSigningVersion", { version: submission.version }) }}</span>
-              <span>{{ t(`codeSigningStage_${request.stage}`) }}</span>
-            </div>
-            <div class="row-meta">
-              <span>{{ t("codeSigningCreated") }} · {{ d(request.createdAt, "long") }}</span>
-              <span v-if="request.completedAt !== null"
-                >{{ t("codeSigningCompleted") }} · {{ d(request.completedAt, "long") }}</span
-              >
-              <span v-if="availableUntil(request) !== null"
-                >{{ t("codeSigningAvailableUntil") }} ·
-                {{ d(availableUntil(request)!, "long") }}</span
-              >
-            </div>
-            <div v-if="failure" class="row-meta">
-              {{ t("codeSigningFailure") }} · {{ failure.reason
-              }}<template v-if="failure.detail"> · {{ failure.detail }}</template>
-            </div>
+      <template #empty>{{ t("codeSigningEmpty") }}</template>
+    </StatusState>
+    <StatusState v-else-if="!visibleEntries.length" empty>
+      <template #empty>
+        {{ t("codeSigningNoMatch") }}
+        <FluentButton type="button" size="small" @click="clearFilters">{{
+          t("codeSigningClear")
+        }}</FluentButton>
+      </template>
+    </StatusState>
+    <ul v-else class="settings-list">
+      <li v-for="entry in visibleEntries" :key="entry.request.id" class="box-row settings-item">
+        <div class="settings-item-copy">
+          <div class="row-title">
+            <span>{{ entry.request.profile }}</span>
+            <span class="signing-version">{{
+              t("codeSigningVersion", { version: entry.submission.version })
+            }}</span>
+            <StatusBadge :tone="TONES[entry.request.state]">{{
+              t(`codeSigningState_${entry.request.state}`)
+            }}</StatusBadge>
           </div>
+          <div class="row-meta">
+            <span
+              >{{ t(`runnerSigningPlatform_${entry.request.platform}`) }} ·
+              {{ t(`codeSigningStage_${entry.request.stage}`) }}</span
+            >
+            <span>{{ t("codeSigningCreated") }} {{ d(entry.request.createdAt, "short") }}</span>
+            <span v-if="entry.request.completedAt !== null"
+              >{{ t("codeSigningCompleted") }} {{ d(entry.request.completedAt, "short") }}</span
+            >
+            <span v-if="availableUntil(entry.request) !== null"
+              >{{ t("codeSigningAvailableUntil") }}
+              {{ d(availableUntil(entry.request)!, "long") }}</span
+            >
+          </div>
+          <div v-if="entry.failure" class="row-meta signing-failure">
+            {{ t("codeSigningFailure") }} · {{ entry.failure.reason
+            }}<template v-if="entry.failure.detail"> · {{ entry.failure.detail }}</template>
+          </div>
+        </div>
+        <div v-if="entry.share || supportsDistribution(entry)" class="settings-actions">
           <FluentButton
-            v-if="
-              request.stage === 'ios_sign' &&
-              request.state === 'succeeded' &&
-              submission.sourceRepositoryId !== SIGNING_UPLOAD_SOURCE
-            "
+            v-if="supportsDistribution(entry)"
             type="button"
             size="small"
-            :busy="testFlightBusy === request.id"
-            :disabled="!!testFlightBusy || !!reauth.pending.value"
-            @click="openTestFlight(request)"
+            :aria-expanded="isOpen(entry.request.id, 'flight')"
+            :disabled="loading || locked"
+            @click="toggleDetail($event, entry.request.id, 'flight')"
             >{{ t("testFlightOpen") }}</FluentButton
           >
-          <div v-if="share" class="settings-actions">
-            <a
-              v-if="request.stage === 'ios_sign'"
-              class="btn btn-sm btn-primary"
-              :href="installUrl(share)"
-              >{{ t("codeSigningInstall") }}</a
-            >
-            <a class="btn btn-sm" :href="fileUrl(share)" download>{{ t("codeSigningDownload") }}</a>
+          <template v-if="entry.share">
             <FluentButton
-              v-if="
-                request.stage === 'ios_sign' &&
-                request.state === 'succeeded' &&
-                availableUntil(request) !== null &&
-                submission.sourceRepositoryId !== SIGNING_UPLOAD_SOURCE
-              "
+              v-if="supportsDistribution(entry) && availableUntil(entry.request) !== null"
               type="button"
               size="small"
-              :busy="distributionLoading === request.id"
-              :disabled="!!distributionLoading"
-              @click="openDistribution(request, share)"
+              :aria-expanded="isOpen(entry.request.id, 'distribution')"
+              :disabled="loading || locked"
+              @click="toggleDetail($event, entry.request.id, 'distribution')"
               >{{ t("iosDistribution") }}</FluentButton
             >
-            <FluentButton type="button" size="small" @click="copyLink(request, share)">{{
-              copied === request.id
-                ? t("codeSigningLinkCopied")
-                : request.stage === "ios_sign"
-                  ? t("codeSigningCopyInstallLink")
-                  : t("codeSigningCopyLink")
-            }}</FluentButton>
-          </div>
-        </li>
-      </ul>
-      <p v-if="truncated" class="row-meta">
-        {{ t("codeSigningTruncated", { count: entries.length }) }}
-      </p>
-    </section>
-    <section
-      v-if="testFlight || testFlightError"
-      ref="testFlightPanel"
-      tabindex="-1"
-      class="box distribution-panel"
-      :aria-label="t('testFlightOpen')"
-    >
-      <div class="box-header">
-        <strong>TestFlight</strong>
-        <FluentButton
-          v-if="testFlight"
-          type="button"
-          tone="subtle"
-          :disabled="!!testFlightBusy || !!reauth.pending.value"
-          @click="openTestFlight(testFlight.request)"
-          >{{ t("refresh") }}</FluentButton
-        >
-        <FluentButton
-          type="button"
-          tone="subtle"
-          :disabled="!!testFlightBusy || !!reauth.pending.value"
-          @click="
-            testFlight = null;
-            testFlightError = '';
-          "
-          >{{ t("close") }}</FluentButton
-        >
-      </div>
-      <div class="distribution-content">
-        <NoticeBar v-if="testFlightError" intent="error">{{ testFlightError }}</NoticeBar>
-        <template v-if="reauth.pending.value">
-          <ReauthPrompt @confirmed="reauth.confirmed" />
-          <FluentButton type="button" @click="reauth.pending.value = null">{{
-            t("cancel")
-          }}</FluentButton>
-        </template>
-        <template v-if="testFlight">
-          <p>{{ t("testFlightLatest") }}</p>
-          <p>Bundle ID · {{ testFlight.data.bundleId }}</p>
-          <a
-            :href="`https://appstoreconnect.apple.com/apps/${encodeURIComponent(testFlight.data.appId)}/testflight/ios`"
-            target="_blank"
-            rel="noopener noreferrer"
-            >{{ t("testFlightApple") }}</a
-          >
-          <p v-if="!testFlight.data.builds.length">{{ t("testFlightEmpty") }}</p>
-          <div v-for="build in testFlight.data.builds" :key="build.id" class="flight-build">
-            <strong>{{
-              t("testFlightVersionBuild", { version: build.version, build: build.build })
-            }}</strong>
-            <div>
-              {{ t("testFlightProcessing", { state: flightState(build.processingState) }) }}
-            </div>
-            <div>
-              {{
-                t("testFlightInternalState", {
-                  state: flightState(build.internalState),
-                })
-              }}
-            </div>
-            <div v-if="!build.internalOnly && build.externalState">
-              {{ t("testFlightExternalState", { state: flightState(build.externalState) }) }}
-            </div>
-            <div>
-              {{
-                build.internalOnly ? t("testFlightInternalOnly") : t("testFlightNotInternalOnly")
-              }}
-            </div>
-            <div>
-              {{
-                build.expired
-                  ? t("testFlightExpired")
-                  : build.expirationDate
-                    ? t("testFlightExpires", { date: d(Date.parse(build.expirationDate), "long") })
-                    : t("testFlightNoExpiration")
-              }}
-            </div>
-            <div>
-              {{
-                t("testFlightGroups", {
-                  groups: build.groups.join(", ") || t("testFlightNoGroups"),
-                })
-              }}
-            </div>
-            <template v-if="build.canPrepare"
-              ><p>{{ t("testFlightPrepareHint") }}</p>
-              <FluentButton
-                type="button"
-                :busy="testFlightBusy === build.id"
-                :disabled="!!testFlightBusy || !!reauth.pending.value"
-                @click="prepareTestFlight(testFlight.request, testFlight.data.appId, build.id)"
-                >{{ t("testFlightPrepare") }}</FluentButton
-              ></template
+            <a
+              v-if="entry.request.stage === 'ios_sign'"
+              class="btn btn-sm"
+              :href="installUrl(entry.share)"
+              >{{ t("codeSigningInstall") }}</a
             >
-          </div>
-        </template>
-      </div>
-    </section>
-    <section
-      v-if="distribution"
-      ref="panel"
-      tabindex="-1"
-      class="box distribution-panel"
-      :aria-label="t('iosDistribution')"
-    >
-      <div class="box-header">
-        <strong>{{ t("iosDistribution") }}</strong
-        ><FluentButton type="button" tone="subtle" @click="distribution = null">{{
-          t("close")
-        }}</FluentButton>
-      </div>
-      <div class="distribution-content">
-        <div class="row-meta">
-          <span>Bundle ID · {{ distribution.data.bundleId }}</span
-          ><span>{{ t("codeSigningVersion", { version: distribution.data.version }) }}</span
-          ><span>{{ t("signingAppleTeamId") }} · {{ distribution.data.teamId }}</span>
+            <a class="btn btn-sm" :href="fileUrl(entry.share)" download>{{
+              t("codeSigningDownload")
+            }}</a>
+            <FluentButton
+              type="button"
+              size="small"
+              icon-only
+              :aria-label="linkLabel(entry.request)"
+              :title="linkLabel(entry.request)"
+              @click="copyLink(entry.request, entry.share)"
+            >
+              <AppIcon :name="copied === entry.request.id ? 'check' : 'copy'" :size="14" />
+            </FluentButton>
+          </template>
         </div>
-        <SelectField v-model="distributionMode" :label="t('iosDistributionMode')">
-          <option v-for="mode in distributionModes" :key="mode" :value="mode">
-            {{ distributionLabels[mode] }}
-          </option>
-        </SelectField>
-        <p>{{ distributionHints[distributionMode] }}</p>
-        <div class="settings-actions">
-          <FluentButton type="button" @click="downloadDistribution">{{
-            t("iosDistributionConfig")
-          }}</FluentButton
-          ><a class="btn" :href="fileUrl(distribution.share)" download>{{
-            t("iosDistributionIpa")
-          }}</a
-          ><a class="btn" href="/gitedge-ios.sh" download>{{ t("iosDistributionTool") }}</a>
+        <div
+          v-if="detail?.id === entry.request.id"
+          id="signing-detail"
+          class="signing-detail"
+          tabindex="-1"
+          @keydown.esc="closeDetail"
+        >
+          <SigningTestFlight
+            v-if="detail.kind === 'flight'"
+            :request="entry.request"
+            @locked="locked = $event"
+            @close="closeDetail"
+          />
+          <SigningDistribution
+            v-else-if="entry.share"
+            :request="entry.request"
+            :file-url="fileUrl(entry.share)"
+            @close="closeDetail"
+          />
         </div>
-        <p>{{ t("iosDistributionCommandHint") }}</p>
-        <div class="distribution-command">
-          <code>{{ distributionCommand }}</code
-          ><FluentButton type="button" size="small" @click="copyCommand">{{
-            copiedCommand === distributionCommand
-              ? t("settingsCopied")
-              : t("iosDistributionCopyCommand")
-          }}</FluentButton>
-        </div>
-      </div>
-    </section>
+      </li>
+    </ul>
+    <p v-if="truncated" class="row-meta signing-limit">
+      {{ t("codeSigningTruncated", { count: entries.length }) }}
+    </p>
   </section>
 </template>
-
 <style scoped>
-.distribution-panel {
-  margin-top: var(--space-4);
-}
-.distribution-content {
-  display: grid;
-  gap: var(--space-3);
-  padding: var(--space-4);
-}
-.distribution-content p {
-  margin: 0;
-}
-.distribution-command {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
+.box-header,
+.signing-filters {
   flex-wrap: wrap;
 }
-.distribution-command code {
+.box-header h3,
+.row-meta {
+  margin: 0;
+}
+.signing-filters {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border-muted);
+}
+.profile-filter {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.search-field {
+  display: flex;
+  flex: 1 1 15rem;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-2);
+  min-width: 0;
+  min-height: var(--control-height);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  color: var(--fg-muted);
+}
+.search-field input {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.signing-filters :deep(.select-field) {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+.signing-filters :deep(.field-label) {
+  white-space: nowrap;
+}
+.signing-version {
+  color: var(--fg-muted);
+  font-weight: var(--font-weight-regular);
+  font-size: var(--font-size-meta);
+}
+.row-title > span {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
-.flight-build {
-  display: grid;
-  justify-items: start;
-  gap: var(--space-2);
+.signing-failure {
+  color: var(--danger-fg);
+}
+.signing-detail {
+  flex: 1 1 100%;
+  min-width: 0;
+  border-radius: var(--radius-md);
+}
+.signing-limit {
+  padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--border-muted);
-  padding-top: var(--space-3);
-  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .settings-item-copy {
+    flex-basis: 100%;
+  }
+  .box-header-end {
+    margin-inline-start: 0;
+  }
 }
 </style>

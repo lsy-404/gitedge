@@ -5,6 +5,7 @@ import { FluentButton } from "@platform-kit/fluent/vue";
 import type { RunnerHistoryItem } from "../../../../../packages/contracts/src/runners";
 import { api } from "../../lib/api";
 import { jobKey, runnerElapsed, runnerWaitMs } from "../../lib/runner-display";
+import AppIcon from "../AppIcon.vue";
 import StatusBadge from "../StatusBadge.vue";
 
 const props = defineProps<{
@@ -72,7 +73,20 @@ onUnmounted(() => {
 <template>
   <details class="runner-history" @toggle="toggle">
     <summary>
-      {{ name }} · {{ stats.success }} / {{ stats.failure }} / {{ stats.cancelled }}
+      <AppIcon class="history-chevron" name="chevronRight" />
+      <strong class="history-name">{{ name }}</strong>
+      <span class="history-stats">
+        <span class="success"
+          ><AppIcon name="checkCircle" />{{ t("runnerConclusion_success") }}
+          {{ stats.success }}</span
+        >
+        <span class="failure"
+          ><AppIcon name="alert" />{{ t("runnerConclusion_failure") }} {{ stats.failure }}</span
+        >
+        <span
+          ><AppIcon name="close" />{{ t("runnerConclusion_cancelled") }} {{ stats.cancelled }}</span
+        >
+      </span>
     </summary>
     <p v-if="failed" class="row-meta">{{ t("runnerHistoryError") }}</p>
     <p v-if="items?.length === 0" class="row-meta">{{ t("runnerHistoryEmpty") }}</p>
@@ -127,12 +141,59 @@ onUnmounted(() => {
 
 <style scoped>
 .runner-history {
-  border-top: 1px solid var(--border-default);
-  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border-muted);
+}
+.runner-history:first-of-type {
+  border-top: 0;
 }
 .runner-history summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
   cursor: pointer;
-  font-weight: var(--font-weight-semibold);
+  list-style: none;
+}
+.runner-history summary::-webkit-details-marker {
+  display: none;
+}
+.runner-history summary:hover {
+  background: var(--control-bg-hover);
+}
+.history-chevron {
+  color: var(--fg-muted);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+.runner-history[open] .history-chevron {
+  transform: rotate(90deg);
+}
+.history-name {
+  flex: 1 1 120px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.history-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  color: var(--fg-muted);
+  font-size: var(--font-size-meta);
+}
+.history-stats span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.history-stats .success {
+  color: var(--success-fg);
+}
+.history-stats .failure {
+  color: var(--danger-fg);
+}
+.runner-history > p,
+.runner-history > button {
+  margin: var(--space-3) var(--space-4);
 }
 .runner-row {
   display: flex;
@@ -144,6 +205,7 @@ onUnmounted(() => {
   display: grid;
   gap: var(--space-1);
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 640px) {
   .runner-row {

@@ -11,7 +11,6 @@ import AccountSecuritySettings from "../components/AccountSecuritySettings.vue";
 import BrowserSessions from "../components/BrowserSessions.vue";
 import AccountUsage from "../components/AccountUsage.vue";
 import AccountRunners from "../components/AccountRunners.vue";
-import AccountCodeSigning from "../components/AccountCodeSigning.vue";
 import AccountActivity from "../components/AccountActivity.vue";
 import AccountDataSettings from "../components/AccountDataSettings.vue";
 import NotificationPreferences from "../components/NotificationPreferences.vue";
@@ -41,7 +40,7 @@ const section = computed(() =>
 </script>
 <template>
   <section class="settings-page">
-    <SettingsSidebar :active="section" />
+    <SettingsSidebar :active="section === 'code-signing' ? 'runners' : section" />
     <div class="settings-content">
       <AccountProfilePanel
         v-if="section === 'profile' || section === 'preferences'"
@@ -54,8 +53,7 @@ const section = computed(() =>
       <SigningKeySettings v-else-if="section === 'signing'" />
       <BrowserSessions v-else-if="section === 'sessions'" />
       <AccountUsage v-else-if="section === 'usage'" />
-      <AccountRunners v-else-if="section === 'runners'" />
-      <AccountCodeSigning v-else-if="section === 'code-signing'" />
+      <AccountRunners v-else-if="section === 'runners' || section === 'code-signing'" />
       <AccountActivity v-else-if="section === 'activity'" />
       <AccountDataSettings v-else-if="section === 'data'" />
       <AccountConnections v-else />

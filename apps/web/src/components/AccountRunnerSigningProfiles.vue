@@ -6,6 +6,7 @@ import { errorMessage } from "../lib/api";
 import { approveSigningProfile, listSigningProfiles } from "../lib/runnerSigning";
 import { useReauthRetry } from "../lib/reauth";
 import { FluentButton } from "@platform-kit/fluent/vue";
+import AppIcon from "./AppIcon.vue";
 import NoticeBar from "./NoticeBar.vue";
 import ReauthPrompt from "./ReauthPrompt.vue";
 
@@ -56,7 +57,7 @@ onMounted(() => void refresh());
 
 <template>
   <section class="box signing-profiles" :aria-label="t('runnerSigningProfilesTitle')">
-    <h4>{{ t("runnerSigningProfilesTitle") }}</h4>
+    <h3>{{ t("runnerSigningProfilesTitle") }}</h3>
     <p class="row-meta">{{ t("runnerSigningProfilesDescription") }}</p>
     <NoticeBar v-if="error" intent="error">{{ error }}</NoticeBar>
     <ReauthPrompt v-if="reauth.pending.value" @confirmed="reauth.confirmed" />
@@ -82,15 +83,25 @@ onMounted(() => void refresh());
     </form>
     <p class="row-meta">{{ t("runnerSigningProfilePathHint") }}</p>
     <p v-if="loading && !profiles.length" class="row-meta">{{ t("loading") }}</p>
-    <article v-for="profile in profiles" :key="profile.name" class="signing-profile">
-      <div>
-        <strong>{{ profile.name }}</strong>
-        <span class="row-meta"> · {{ t(`runnerSigningPlatform_${profile.platform}`) }}</span>
-      </div>
-      <div class="row-meta">
-        {{ profile.workflowPath }} · {{ profile.workflowOid.slice(0, 12) }}
-      </div>
-    </article>
+    <ul v-if="profiles.length" class="settings-list profile-list">
+      <li v-for="profile in profiles" :key="profile.name" class="signing-profile">
+        <div class="profile-title">
+          <strong>{{ profile.name }}</strong>
+          <span class="row-meta">{{ t(`runnerSigningPlatform_${profile.platform}`) }}</span>
+          <RouterLink
+            :to="{
+              path: '/settings/account',
+              query: { section: 'code-signing', profile: profile.name },
+            }"
+            :aria-label="t('codeSigningHistoryFor', { profile: profile.name })"
+            ><AppIcon name="clock" :size="14" />{{ t("codeSigningHistory") }}</RouterLink
+          >
+        </div>
+        <div class="row-meta">
+          {{ profile.workflowPath }} · {{ profile.workflowOid.slice(0, 12) }}
+        </div>
+      </li>
+    </ul>
     <p v-if="!loading && !profiles.length" class="row-meta">
       {{ t("runnerSigningProfilesEmpty") }}
     </p>
@@ -100,20 +111,37 @@ onMounted(() => void refresh());
 <style scoped>
 .signing-profiles {
   display: grid;
-  gap: 0.65rem;
+  gap: var(--space-3);
   padding: var(--space-4);
 }
-.signing-profiles h4,
+.signing-profiles h3,
 .signing-profiles p {
   margin: 0;
 }
-.profile-approval,
-.signing-profile {
+.profile-list {
   display: grid;
-  gap: 0.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+  gap: var(--space-3) var(--space-5);
+}
+.profile-title,
+.profile-title a {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.profile-title a {
+  margin-inline-start: auto;
+  gap: var(--space-1);
+  font-size: var(--font-size-meta);
+}
+.profile-title .row-meta {
+  margin: 0;
 }
 .profile-approval {
-  grid-template-columns: minmax(12rem, 1fr) auto;
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   max-width: 38rem;
 }
@@ -121,11 +149,18 @@ onMounted(() => void refresh());
   grid-column: 1 / -1;
 }
 .profile-approval input {
-  min-height: 2.5rem;
-  padding: 0.4rem 0.6rem;
+  min-width: 0;
+  width: 100%;
 }
 .signing-profile {
-  border-top: 1px solid var(--color-border, #d1d5db);
-  padding-top: 0.65rem;
+  border-top: 1px solid var(--border-muted);
+  padding-top: var(--space-3);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .profile-approval {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
 }
 </style>

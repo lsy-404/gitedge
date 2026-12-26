@@ -226,6 +226,7 @@ onUnmounted(() => controller?.abort());
 }
 .applications-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
@@ -255,7 +256,7 @@ onUnmounted(() => controller?.abort());
 }
 .application-copy {
   display: grid;
-  flex: 1 1 280px;
+  flex: 1 1 17rem;
   gap: var(--space-2);
   min-width: 0;
   overflow-wrap: anywhere;
@@ -265,7 +266,7 @@ onUnmounted(() => controller?.abort());
 }
 .application-facts {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
   gap: var(--space-1) var(--space-3);
   margin: 0;
   font-size: var(--font-size-body);

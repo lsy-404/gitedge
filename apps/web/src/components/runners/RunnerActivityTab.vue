@@ -6,6 +6,7 @@ import type {
   RunnerOverviewRunner,
 } from "../../../../../packages/contracts/src/runners";
 import { jobKey, runnerElapsed, runnerWaitMs } from "../../lib/runner-display";
+import AppIcon from "../AppIcon.vue";
 import StatusBadge from "../StatusBadge.vue";
 import RunnerHistoryList from "./RunnerHistoryList.vue";
 
@@ -85,28 +86,36 @@ function reasonText(code: string, id: string, memoryMb: number): string {
 <template>
   <div class="runner-activity">
     <div class="runner-summary" :aria-label="t('runnerTab_activity')">
-      <span
-        >{{ t("runnerOnline") }} <strong>{{ counts.online }}</strong></span
-      >
-      <span
-        >{{ t("runnerBusy") }} <strong>{{ counts.busy }}</strong></span
-      >
-      <span
-        >{{ t("runnerHeld") }} <strong>{{ counts.held }}</strong></span
-      >
-      <span
-        >{{ t("runnerOffline") }} <strong>{{ counts.offline }}</strong></span
-      >
-      <span
-        >{{ t("runnerQueue") }} <strong>{{ overview.queue.length }}</strong></span
-      >
-      <span v-if="queueAge !== null"
-        >{{ t("runnerOldestQueue") }} <strong>{{ queueAge }}</strong></span
-      >
+      <div class="runner-metric">
+        <span>{{ t("runnerOnline") }}</span
+        ><strong class="online">{{ counts.online }}</strong>
+      </div>
+      <div class="runner-metric">
+        <span>{{ t("runnerBusy") }}</span
+        ><strong>{{ counts.busy }}</strong>
+      </div>
+      <div class="runner-metric">
+        <span>{{ t("runnerHeld") }}</span
+        ><strong>{{ counts.held }}</strong>
+      </div>
+      <div class="runner-metric">
+        <span>{{ t("runnerOffline") }}</span
+        ><strong>{{ counts.offline }}</strong>
+      </div>
+      <div class="runner-metric">
+        <span>{{ t("runnerQueue") }}</span
+        ><strong>{{ overview.queue.length }}</strong>
+      </div>
+      <div v-if="queueAge !== null" class="runner-metric">
+        <span>{{ t("runnerOldestQueue") }}</span
+        ><strong>{{ queueAge }}</strong>
+      </div>
     </div>
 
     <section class="box runner-section">
-      <h3>{{ t("runnerQueueTitle") }}</h3>
+      <h3 class="box-header section-title">
+        <AppIcon name="clock" />{{ t("runnerQueueTitle") }} <span>{{ overview.queue.length }}</span>
+      </h3>
       <p v-if="overview.queue.length === 0" class="empty-state">{{ t("runnerQueue") }} · 0</p>
       <ul class="settings-list">
         <li
@@ -174,7 +183,9 @@ function reasonText(code: string, id: string, memoryMb: number): string {
     </section>
 
     <section class="box runner-section">
-      <h3>{{ t("runnerRecentRuns") }}</h3>
+      <h3 class="box-header section-title">
+        <AppIcon name="activity" />{{ t("runnerRecentRuns24h") }}
+      </h3>
       <p v-if="overview.runners.length === 0" class="empty-state">{{ t("runnerEmpty") }}</p>
       <RunnerHistoryList
         v-for="runner in overview.runners"
@@ -190,26 +201,48 @@ function reasonText(code: string, id: string, memoryMb: number): string {
 <style scoped>
 .runner-activity {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 }
 .runner-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-5);
-  padding: var(--space-3) var(--space-4);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
+  gap: var(--space-3);
+  padding: var(--space-4);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
+  background: var(--bg-raised);
 }
-.runner-summary span {
-  display: flex;
-  gap: var(--space-2);
+.runner-metric {
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+  font-variant-numeric: tabular-nums;
+}
+.runner-metric span {
+  color: var(--fg-muted);
+  font-size: var(--font-size-meta);
+}
+.runner-metric strong {
+  font-size: var(--font-size-section);
+  line-height: var(--line-height-section);
+}
+.runner-metric .online {
+  color: var(--success-fg);
 }
 .runner-section {
-  padding: var(--space-4);
+  overflow: hidden;
 }
-.runner-section h3 {
-  margin: 0 0 var(--space-2);
-  font-size: 1rem;
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--font-size-body);
+}
+.section-title span {
+  color: var(--fg-muted);
+  font-weight: var(--font-weight-regular);
 }
 .runner-queue-item {
   display: flex;
@@ -221,6 +254,7 @@ function reasonText(code: string, id: string, memoryMb: number): string {
   display: grid;
   gap: var(--space-1);
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .runner-claim {
   display: flex;
@@ -234,6 +268,8 @@ function reasonText(code: string, id: string, memoryMb: number): string {
   margin-top: var(--space-2);
 }
 .empty-state {
+  margin: 0;
+  padding: var(--space-4);
   color: var(--fg-muted);
 }
 @media (max-width: 640px) {
