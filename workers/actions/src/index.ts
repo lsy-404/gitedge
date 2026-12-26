@@ -66,6 +66,7 @@ import {
 } from "./signing";
 import { retryPublishDispatches } from "./signing/publish";
 import { handleSharedSigning } from "./signing/output";
+import { redeemTestFlightCode } from "./signing/testflight-testers";
 import { enqueueNativeSigningRun } from "./signing-execution";
 import { kickRunnerDispatch } from "./runner-dispatch";
 import { APPLE_REMOTE_SOCKET_ROUTE, handleAppleRemoteSocket } from "./signing/apple-remote-signer";
@@ -77,6 +78,8 @@ import { refreshDueGithubQuotas } from "./github-quota";
 export { ActionRunDurableObject as ActionRun };
 export { GitTransfer } from "./git-transfer";
 export { SigningCoordinator } from "./signing";
+export { TestFlightRegistry } from "./signing/testflight-registry";
+export { TestFlightPortal } from "./signing/testflight-portal";
 export { RunnerDispatch } from "./runner-dispatch";
 export { AppleRemoteSigner } from "./signing/apple-remote-signer";
 
@@ -1845,6 +1848,8 @@ export default {
         return await runnerMachineRequest(request, env);
       if (APPLE_REMOTE_SOCKET_ROUTE.test(url.pathname))
         return await handleAppleRemoteSocket(request, env);
+      if (url.pathname === "/signing/testflight/redeem")
+        return await redeemTestFlightCode(request, env);
       if (url.pathname.startsWith("/signing/shared/"))
         return await handleSharedSigning(request, env);
       const user = readTrustedUser(request);

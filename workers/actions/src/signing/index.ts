@@ -1,11 +1,11 @@
 import {
   SigningMachineContextSchema,
   SigningPlatformSchema,
-  SigningProfileMetadataSchema,
   SigningProfileSchema,
   SigningCredentialKindSchema,
   SigningAppleTeamSettingsSchema,
   SigningTestFlightInputSchema,
+  SigningTesterActionSchema,
   SigningApplicationSchema,
   SigningReconcileDispatchSchema,
   SigningRequestSchema,
@@ -37,7 +37,8 @@ import {
 import type { IosGrantBundles, SigningEnv, SigningExecutionHooks } from "./types";
 import { REMOTE_OPERATIONS, handleRemoteOperation } from "./remote";
 import { handleAppleRemote } from "./apple-remote-signer";
-import { signingTestFlight } from "./testflight";
+import { openTestFlight, signingTestFlight } from "./testflight";
+import { changeTesters, signingTesters } from "./testflight-testers";
 import { attemptPublishDispatch, recordPublishDispatch } from "./publish";
 import {
   ApplicationError,
@@ -62,6 +63,7 @@ import {
   installSigningCredential,
   installSigningSourceCredential,
   listApprovedProfiles,
+  signingProfileMetadata,
   removeSigningCredential,
   removeSigningSourceCredential,
   saveApprovedProfile,
@@ -840,18 +842,7 @@ export async function handleSigningRoute(
           .strict()
           .parse(await readJsonLimited(request, 4096));
         const profile = await saveApprovedProfile(env, user, repository.id, body.name);
-        return dataResponse(
-          SigningProfileMetadataSchema.parse({
-            name: profile.name,
-            revision: profile.revision,
-            platform: profile.platform,
-            workflowOid: profile.workflowOid,
-            workflowPath: profile.workflowPath,
-            enabled: profile.enabled,
-            approvedAt: profile.approvedAt,
-          }),
-          201
-        );
+        return dataResponse(signingProfileMetadata(profile, profile.approvedAt), 201);
       }
       return errorResponse(
         405,
@@ -1310,6 +1301,21 @@ async function handleApplicationRoute(
   }
 
   if (path[1] === "apple-team") {
+    if (path.length === 4 && path[2] === "testflight" && path[3] === "testers") {
+      const denied = humanSessionError(user);
+      if (denied) return denied;
+      if (!read && method !== "POST") return unsupported();
+      const profile = SigningProfileSchema.shape.name.parse(url.searchParams.get("profile"));
+      const action = read
+        ? null
+        : SigningTesterActionSchema.parse(await readJsonLimited(request, 1024));
+      const app = await openTestFlight(env, user.id, repository.id, profile);
+      return dataResponse(
+        action
+          ? await changeTesters(env, app, action)
+          : await signingTesters(env, app, url.searchParams.get("groupId"))
+      );
+    }
     if (path.length === 3 && path[2] === "testflight") {
       const denied = humanSessionError(user);
       if (denied) return denied;

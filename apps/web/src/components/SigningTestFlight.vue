@@ -3,38 +3,28 @@ import { computed, onMounted, ref, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
 import { FluentButton } from "@platform-kit/fluent/vue";
 import type { SigningRequest, SigningTestFlight } from "../../../../packages/contracts/src/signing";
-import { ApiError, api, errorMessage } from "../lib/api";
+import { ApiError, api } from "../lib/api";
+import { testFlightError as flightError } from "../lib/testFlightErrors";
 import { useReauthRetry } from "../lib/reauth";
 import AppIcon from "./AppIcon.vue";
 import NoticeBar from "./NoticeBar.vue";
 import ReauthPrompt from "./ReauthPrompt.vue";
+import SigningTesters from "./SigningTesters.vue";
 import StatusState from "./StatusState.vue";
 
 const props = defineProps<{ request: SigningRequest }>();
 const emit = defineEmits<{ close: []; locked: [value: boolean] }>();
 const { t, d } = useI18n();
 const reauth = useReauthRetry();
+const manage = ref(false);
+const testersLocked = ref(false);
 const testFlight = ref<SigningTestFlight | null>(null);
 const testFlightBusy = ref("");
 const testFlightError = ref("");
-const locked = computed(() => !!testFlightBusy.value || !!reauth.pending.value);
+const locked = computed(
+  () => !!testFlightBusy.value || !!reauth.pending.value || testersLocked.value
+);
 watchEffect(() => emit("locked", locked.value));
-
-const testFlightErrorKeys: Record<string, string> = {
-  apple_connect_missing: "testFlightErrorMissing",
-  apple_connect_unauthorized: "testFlightErrorUnauthorized",
-  apple_connect_unavailable: "testFlightErrorUnavailable",
-  apple_connect_rejected: "testFlightErrorRejected",
-  apple_connect_response_invalid: "testFlightErrorInvalid",
-  testflight_app_missing: "testFlightErrorAppMissing",
-  testflight_build_unavailable: "testFlightErrorBuildUnavailable",
-  testflight_group_unavailable: "testFlightErrorGroupUnavailable",
-};
-
-function flightError(cause: unknown): string {
-  const key = cause instanceof ApiError && cause.code ? testFlightErrorKeys[cause.code] : undefined;
-  return key ? t(key) : errorMessage(cause, t);
-}
 
 const flightStateKeys: Record<string, string> = {
   PROCESSING: "testFlightState_PROCESSING",
@@ -70,13 +60,17 @@ async function load(): Promise<void> {
     testFlight.value = await api.signingTestFlight(repositoryId, profile);
   } catch (cause) {
     testFlight.value = null;
-    testFlightError.value = flightError(cause);
+    testFlightError.value = flightError(cause, t);
   } finally {
     testFlightBusy.value = "";
   }
 }
 
-async function prepareTestFlight(appId: string, buildId: string): Promise<void> {
+async function prepareTestFlight(
+  appId: string,
+  buildId: string,
+  notifyMembers?: true
+): Promise<void> {
   const current = testFlight.value;
   if (
     locked.value ||
@@ -88,10 +82,35 @@ async function prepareTestFlight(appId: string, buildId: string): Promise<void> 
   testFlightError.value = "";
   const { repositoryId, profile } = props.request;
   try {
-    testFlight.value = await api.signingTestFlight(repositoryId, profile, { appId, buildId });
+    testFlight.value = await api.signingTestFlight(repositoryId, profile, {
+      appId,
+      buildId,
+      notifyMembers,
+    });
   } catch (cause) {
-    if (reauth.intercept(cause, () => prepareTestFlight(appId, buildId))) return;
-    testFlightError.value = flightError(cause);
+    if (reauth.intercept(cause, () => prepareTestFlight(appId, buildId, notifyMembers))) return;
+    if (
+      !notifyMembers &&
+      cause instanceof ApiError &&
+      cause.code === "testflight_confirm_distribution"
+    ) {
+      const selected = current.builds.find((build) => build.id === buildId);
+      testFlightBusy.value = "";
+      if (
+        selected &&
+        window.confirm(
+          t("testFlightConfirmDistribution", {
+            bundle: current.bundleId,
+            version: selected.version,
+            build: selected.build,
+          })
+        )
+      ) {
+        await prepareTestFlight(appId, buildId, true);
+      }
+      return;
+    }
+    testFlightError.value = flightError(cause, t);
   } finally {
     testFlightBusy.value = "";
   }
@@ -134,6 +153,19 @@ onMounted(load);
         }}</FluentButton>
       </template>
       <template v-if="testFlight">
+        <FluentButton
+          type="button"
+          :disabled="locked"
+          :aria-expanded="manage"
+          @click="manage = !manage"
+          >{{ t("testFlightManageTesters") }}</FluentButton
+        >
+        <SigningTesters
+          v-if="manage"
+          :repository-id="request.repositoryId"
+          :profile="request.profile"
+          @locked="testersLocked = $event"
+        />
         <p class="row-meta">{{ t("testFlightLatest") }}</p>
         <div class="flight-app">
           <strong>{{ testFlight.bundleId }}</strong>

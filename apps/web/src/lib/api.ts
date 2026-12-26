@@ -4,6 +4,8 @@ import type { PublicProfile } from "../../../../packages/contracts/src/profiles"
 import {
   SigningIosDistributionSchema,
   SigningTestFlightSchema,
+  SigningTestersSchema,
+  SigningTesterResultSchema,
 } from "../../../../packages/contracts/src/signing";
 import type {
   SigningAcceptedResponse,
@@ -12,6 +14,7 @@ import type {
   SigningRequest,
   SigningRequestEntry,
   SigningTestFlight,
+  SigningTesterAction,
 } from "../../../../packages/contracts/src/signing";
 import type {
   AccountProfile,
@@ -765,7 +768,7 @@ export const api = {
   signingTestFlight: (
     repositoryId: string,
     profile: string,
-    selection?: { appId: string; buildId: string }
+    selection?: { appId: string; buildId: string; notifyMembers?: true }
   ) =>
     request<unknown>(
       `${signingPath("/apple-team/testflight", repositoryId)}&profile=${encodeURIComponent(profile)}`,
@@ -776,6 +779,23 @@ export const api = {
           }
         : undefined
     ).then((data): SigningTestFlight => SigningTestFlightSchema.parse(data)),
+  signingTesters: (repositoryId: string, profile: string, groupId?: string) =>
+    request<unknown>(
+      `${signingPath("/apple-team/testflight/testers", repositoryId)}&profile=${encodeURIComponent(profile)}${groupId ? `&groupId=${encodeURIComponent(groupId)}` : ""}`
+    ).then((data) => SigningTestersSchema.parse(data)),
+  signingTesterAction: (repositoryId: string, profile: string, action: SigningTesterAction) =>
+    request<unknown>(
+      `${signingPath("/apple-team/testflight/testers", repositoryId)}&profile=${encodeURIComponent(profile)}`,
+      {
+        method: "POST",
+        body: JSON.stringify(action),
+      }
+    ).then((data) => SigningTesterResultSchema.parse(data)),
+  redeemTestFlight: (code: string, email: string) =>
+    request<{ accepted: true }>("/api/actions/signing/testflight/redeem", {
+      method: "POST",
+      body: JSON.stringify({ code, email }),
+    }),
   signingRequestStatus: (repositoryId: string, id: string) =>
     request<SigningRequest>(
       `/api/actions/signing/requests/${encodeURIComponent(id)}?repositoryId=${encodeURIComponent(repositoryId)}`

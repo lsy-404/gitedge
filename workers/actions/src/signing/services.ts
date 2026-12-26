@@ -673,6 +673,31 @@ export async function signingSourceCredentialStatus(
   return SigningSourceCredentialStatusSchema.parse({ configured, updatedAt, login });
 }
 
+export function testFlightBundle(profile: SigningProfile | null): string | null {
+  if (
+    !profile?.enabled ||
+    profile.platform !== "ios" ||
+    profile.policy.upload ||
+    profile.policy.stage !== "ios_sign"
+  )
+    return null;
+  return profile.policy.project.ios?.bundle_id || null;
+}
+
+export function signingProfileMetadata(profile: SigningProfile, approvedAt: number) {
+  const { name, revision, platform, workflowOid, workflowPath, enabled } = profile;
+  return SigningProfileMetadataSchema.parse({
+    name,
+    revision,
+    platform,
+    workflowOid,
+    workflowPath,
+    enabled,
+    approvedAt,
+    testFlight: !!testFlightBundle(profile),
+  });
+}
+
 export async function listApprovedProfiles(env: SigningEnv, ownerId: string, repositoryId: string) {
   const result = await env.DB.prepare(
     `SELECT profile_json,approved_at FROM actions_signing_profiles WHERE owner_id=? AND repository_id=? AND revoked_at IS NULL ORDER BY name`
@@ -682,17 +707,7 @@ export async function listApprovedProfiles(env: SigningEnv, ownerId: string, rep
   return (result.results ?? []).flatMap((row) => {
     try {
       const profile = SigningProfileSchema.parse(JSON.parse(row.profile_json));
-      return [
-        SigningProfileMetadataSchema.parse({
-          name: profile.name,
-          revision: profile.revision,
-          platform: profile.platform,
-          workflowOid: profile.workflowOid,
-          workflowPath: profile.workflowPath,
-          enabled: profile.enabled,
-          approvedAt: row.approved_at,
-        }),
-      ];
+      return [signingProfileMetadata(profile, row.approved_at)];
     } catch {
       return [];
     }

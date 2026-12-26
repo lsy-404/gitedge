@@ -14,6 +14,7 @@ const AccountSettingsView = () => import("./pages/AccountSettingsView.vue");
 const AgentSettingsView = () => import("./pages/AgentSettingsView.vue");
 const AgentProfileView = () => import("./pages/AgentProfileView.vue");
 const AgentWebhookSettings = () => import("./pages/AgentWebhookSettings.vue");
+const TestFlightRedeemView = () => import("./pages/TestFlightRedeemView.vue");
 const InviteAcceptView = () => import("./pages/InviteAcceptView.vue");
 const AdminView = () => import("./pages/AdminView.vue");
 const NotificationsView = () => import("./pages/NotificationsView.vue");
@@ -62,6 +63,11 @@ export const router = createRouter({
       path: "/verify-email",
       component: VerifyEmailView,
       meta: { public: true, title: "verifyEmailTitle" },
+    },
+    {
+      path: "/testflight",
+      component: TestFlightRedeemView,
+      meta: { allowAnonymous: true, title: "testFlightRedeemTitle" },
     },
     {
       path: "/invite",

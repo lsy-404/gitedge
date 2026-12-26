@@ -9,11 +9,14 @@ import { FluentButton } from "@platform-kit/fluent/vue";
 import AppIcon from "./AppIcon.vue";
 import NoticeBar from "./NoticeBar.vue";
 import ReauthPrompt from "./ReauthPrompt.vue";
+import SigningTesters from "./SigningTesters.vue";
 
 const props = defineProps<{ repositoryId: string }>();
 const emit = defineEmits<{ loaded: [profiles: SigningProfileMetadata[]] }>();
 const { t } = useI18n();
 const reauth = useReauthRetry();
+const managing = ref("");
+const testersLocked = ref(false);
 const profileName = ref("");
 const profiles = ref<SigningProfileMetadata[]>([]);
 const loading = ref(false);
@@ -84,7 +87,12 @@ onMounted(() => void refresh());
     <p class="row-meta">{{ t("runnerSigningProfilePathHint") }}</p>
     <p v-if="loading && !profiles.length" class="row-meta">{{ t("loading") }}</p>
     <ul v-if="profiles.length" class="settings-list profile-list">
-      <li v-for="profile in profiles" :key="profile.name" class="signing-profile">
+      <li
+        v-for="profile in profiles"
+        :key="profile.name"
+        class="signing-profile"
+        :class="{ expanded: managing === profile.name }"
+      >
         <div class="profile-title">
           <strong>{{ profile.name }}</strong>
           <span class="row-meta">{{ t(`runnerSigningPlatform_${profile.platform}`) }}</span>
@@ -97,6 +105,21 @@ onMounted(() => void refresh());
             ><AppIcon name="clock" :size="14" />{{ t("codeSigningHistory") }}</RouterLink
           >
         </div>
+        <FluentButton
+          v-if="profile.testFlight"
+          type="button"
+          size="small"
+          :disabled="testersLocked"
+          :aria-expanded="managing === profile.name"
+          @click="managing = managing === profile.name ? '' : profile.name"
+          >{{ t("testFlightManageTesters") }}</FluentButton
+        >
+        <SigningTesters
+          v-if="managing === profile.name"
+          :repository-id="repositoryId"
+          :profile="profile.name"
+          @locked="testersLocked = $event"
+        />
         <div class="row-meta">
           {{ profile.workflowPath }} · {{ profile.workflowOid.slice(0, 12) }}
         </div>
@@ -122,6 +145,9 @@ onMounted(() => void refresh());
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
   gap: var(--space-3) var(--space-5);
+}
+.signing-profile.expanded {
+  grid-column: 1 / -1;
 }
 .profile-title,
 .profile-title a {

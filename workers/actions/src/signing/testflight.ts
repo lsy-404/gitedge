@@ -13,13 +13,14 @@ import {
   type AppleConnectResult,
 } from "./apple-connect";
 import { ApplicationError } from "./applications";
-import { readProfile, readSigningCredential } from "./services";
+import { readProfile, readSigningCredential, testFlightBundle } from "./services";
 import type { SigningEnv } from "./types";
+import { withAppLease } from "./testflight-registry";
 
-const groupName = "GitEdge Internal";
+export const groupName = "GitEdge Internal";
 const resource = z.object({ id: z.string().min(1) });
 const one = z.object({ data: resource.nullable() });
-const group = resource.extend({
+export const group = resource.extend({
   attributes: z.object({
     name: z.string(),
     isInternalGroup: z.boolean(),
@@ -77,7 +78,7 @@ const buildsSchema = z.object({
     .optional(),
 });
 
-function unwrap<T>(result: AppleConnectResult<T>): T {
+export function unwrap<T>(result: AppleConnectResult<T>): T {
   if (result.ok) return result.value;
   const reason = result.detail.match(/^[A-Z][A-Z0-9_.]{2,60}(?=:)/)?.[0];
   throw new ApplicationError(
@@ -87,7 +88,7 @@ function unwrap<T>(result: AppleConnectResult<T>): T {
   );
 }
 
-function query(path: string, params: Record<string, string>) {
+export function query(path: string, params: Record<string, string>) {
   return `${APPLE_CONNECT_ORIGIN}/v1/${path}?${new URLSearchParams(params)}`;
 }
 
@@ -202,7 +203,7 @@ async function prepareGroup(client: AppleConnectClient, selection: SigningTestFl
   const unavailable = new ApplicationError(
     409,
     "testflight_group_unavailable",
-    "Use an empty, private internal testing group in App Store Connect."
+    "Use a private internal testing group in App Store Connect."
   );
   const attrs = existing.attributes;
   if (
@@ -217,25 +218,24 @@ async function prepareGroup(client: AppleConnectClient, selection: SigningTestFl
   const members = unwrap(
     await client.parsed("GET", `${base}/betaTesters?limit=1`, z.object({ data: z.array(resource) }))
   );
-  if (members.data.length) throw unavailable;
+  if (members.data.length && !selection.notifyMembers)
+    throw new ApplicationError(
+      409,
+      "testflight_confirm_distribution",
+      "Confirm distribution to the existing group members."
+    );
   unwrap(await client.send("POST", `${base}/builds`, builds));
 }
 
-export async function signingTestFlight(
+export async function openTestFlight(
   env: SigningEnv,
   ownerId: string,
   repositoryId: string,
-  name: string,
-  selection?: SigningTestFlightInput
-): Promise<SigningTestFlight> {
+  name: string
+) {
   const profile = await readProfile(env, ownerId, repositoryId, name);
-  const bundleId = profile?.policy.project.ios?.bundle_id;
-  if (
-    !bundleId ||
-    profile?.platform !== "ios" ||
-    profile.policy.upload ||
-    profile.policy.stage !== "ios_sign"
-  )
+  const bundleId = testFlightBundle(profile);
+  if (!bundleId)
     throw new ApplicationError(
       404,
       "signing_profile_unavailable",
@@ -248,35 +248,46 @@ export async function signingTestFlight(
       "apple_connect_missing",
       "Configure App Store Connect in code signing."
     );
+  const client = unwrap(await appleConnectClient(key));
+  const apps = unwrap(
+    await client.parsed(
+      "GET",
+      query("apps", {
+        "filter[bundleId]": bundleId,
+        "fields[apps]": "bundleId",
+        limit: "2",
+      }),
+      z.object({
+        data: z.array(
+          z.object({
+            id: SigningTestFlightInputSchema.shape.appId,
+            attributes: z.object({ bundleId: z.string() }),
+          })
+        ),
+      })
+    )
+  );
+  const app = apps.data[0];
+  if (apps.data.length !== 1 || !app || app.attributes.bundleId !== bundleId)
+    throw new ApplicationError(
+      404,
+      "testflight_app_missing",
+      "No matching app in App Store Connect."
+    );
+  const appId = app.id;
+  return { client, appId, bundleId, repositoryId, profile: name };
+}
+
+export async function signingTestFlight(
+  env: SigningEnv,
+  ownerId: string,
+  repositoryId: string,
+  name: string,
+  selection?: SigningTestFlightInput
+): Promise<SigningTestFlight> {
   const log = createLogger(env.LOG_LEVEL, { service: "actions-testflight", repoId: repositoryId });
   try {
-    const client = unwrap(await appleConnectClient(key));
-    const apps = unwrap(
-      await client.parsed(
-        "GET",
-        query("apps", {
-          "filter[bundleId]": bundleId,
-          "fields[apps]": "bundleId",
-          limit: "2",
-        }),
-        z.object({
-          data: z.array(
-            z.object({
-              id: SigningTestFlightInputSchema.shape.appId,
-              attributes: z.object({ bundleId: z.string() }),
-            })
-          ),
-        })
-      )
-    );
-    const app = apps.data[0];
-    if (apps.data.length !== 1 || !app || app.attributes.bundleId !== bundleId)
-      throw new ApplicationError(
-        404,
-        "testflight_app_missing",
-        "No matching app in App Store Connect."
-      );
-    const appId = app.id;
+    const { client, appId, bundleId } = await openTestFlight(env, ownerId, repositoryId, name);
     let builds = await recentBuilds(client, appId);
     if (selection) {
       const target = builds.find((build) => build.id === selection.buildId);
@@ -293,7 +304,7 @@ export async function signingTestFlight(
             "testflight_build_unavailable",
             "The build is not ready for internal testing."
           );
-        await prepareGroup(client, selection);
+        await withAppLease(env, appId, () => prepareGroup(client, selection));
         builds = await recentBuilds(client, appId);
         if (
           !builds.some(

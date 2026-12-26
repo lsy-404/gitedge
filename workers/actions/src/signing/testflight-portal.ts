@@ -1,0 +1,182 @@
+import { WorkerEntrypoint } from "cloudflare:workers";
+import { z } from "zod";
+import {
+  SigningIosDistributionSchema,
+  SigningProfileSchema,
+  TestFlightEmailSchema,
+} from "../../../../packages/contracts/src/signing";
+import { dataResponse, errorResponse } from "../../../../src/worker/common/http";
+import { createLogger } from "../../../../src/worker/common/logger";
+import { readJsonLimited } from "../../../../src/worker/common/readText";
+import { ApplicationError } from "./applications";
+import {
+  addMember,
+  alreadyMember,
+  boundGroup,
+  member,
+  openBoundApp,
+  pendingInvitation,
+  notifyMember,
+  originalGroup,
+  removeMember,
+  requireInvitation,
+  scopeOf,
+  unavailableGroup,
+  type GroupAccess,
+} from "./testflight-apple";
+import {
+  withAppLease,
+  busy,
+  testFlightRegistry,
+  type Lease,
+  type TestFlightBinding,
+} from "./testflight-registry";
+import type { SigningEnv } from "./types";
+
+const bundle = SigningIosDistributionSchema.shape.bundleId;
+const portals = z.record(
+  bundle,
+  z.strictObject({ repositoryId: z.uuid(), profile: SigningProfileSchema.shape.name })
+);
+const account = z.object({
+  subject: z.string().regex(/^[a-f0-9]{64}$/),
+  tier: z.enum(["user", "full"]),
+});
+const change = account
+  .extend({ action: z.enum(["apply", "unbind"]), email: TestFlightEmailSchema })
+  .strict();
+type Change = z.infer<typeof change>;
+const requestSchema = z.union([account.extend({ action: z.literal("list") }).strict(), change]);
+
+async function apply(
+  env: SigningEnv,
+  access: GroupAccess,
+  lease: Lease,
+  input: Change,
+  previous?: TestFlightBinding
+) {
+  const { email, subject } = input;
+  if (previous?.state === "removing") throw busy();
+  const registry = testFlightRegistry(env);
+  const existing = await member(access, { email });
+  if (existing && (!previous || (previous.testerId && previous.testerId !== existing.id)))
+    throw alreadyMember();
+  if (existing && previous?.state === "invited") return;
+  const policy = await requireInvitation(access);
+  if (!previous) {
+    const reserved = await registry.reserve(
+      lease,
+      scopeOf(access),
+      subject,
+      email,
+      input.tier === "user"
+    );
+    if (reserved === "limit")
+      throw new ApplicationError(409, "testflight_limit", "Unbind your current Apple ID first.");
+    if (reserved === "taken") throw alreadyMember();
+  }
+  let id: string;
+  try {
+    id = existing?.id ?? (await addMember(access, email));
+  } catch (error) {
+    if (
+      error instanceof ApplicationError &&
+      error.code !== "testflight_pending" &&
+      (!previous || error.code === "testflight_not_eligible")
+    ) {
+      await registry.setBinding(lease, subject, email, null, null);
+    }
+    throw error;
+  }
+  if (!policy.automatic) {
+    await registry.setBinding(lease, subject, email, "processing", id);
+    await notifyMember(access, policy, id);
+  }
+  await registry.setBinding(lease, subject, email, "invited", id);
+}
+
+async function unbind(
+  env: SigningEnv,
+  access: GroupAccess,
+  lease: Lease,
+  subject: string,
+  previous: TestFlightBinding
+) {
+  const registry = testFlightRegistry(env);
+  const { email, testerId } = previous;
+  // Only an enrollment recorded for this account may grant removal rights.
+  const current = await member(access, testerId ? { id: testerId } : { email });
+  if (current) {
+    if (!testerId || current.id !== testerId) throw pendingInvitation();
+    await registry.setBinding(lease, subject, email, "removing", testerId);
+    try {
+      await removeMember(access, testerId);
+    } catch (error) {
+      if (
+        error instanceof ApplicationError &&
+        ["apple_connect_rejected", "apple_connect_unauthorized"].includes(error.code)
+      ) {
+        await registry.setBinding(lease, subject, email, "invited", testerId);
+        throw error;
+      }
+      throw pendingInvitation();
+    }
+  }
+  await registry.setBinding(lease, subject, email, null, null);
+}
+
+export class TestFlightPortal extends WorkerEntrypoint<
+  SigningEnv & { TESTFLIGHT_PORTALS?: string }
+> {
+  async fetch(request: Request): Promise<Response> {
+    const log = createLogger(this.env.LOG_LEVEL, { service: "actions-testflight-portal" });
+    try {
+      if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "Use POST.");
+      const { bundleId } = z.strictObject({ bundleId: bundle }).parse(this.ctx.props);
+      const destinations = portals.parse(JSON.parse(this.env.TESTFLIGHT_PORTALS ?? "{}"));
+      const config = destinations[bundleId];
+      if (!config) throw unavailableGroup();
+      const input = requestSchema.parse(await readJsonLimited(request, 1024));
+      const registry = testFlightRegistry(this.env);
+      const list = () => registry.bindings(config.repositoryId, bundleId, input.subject);
+      if (input.action !== "list") {
+        const app = await openBoundApp(this.env, { ...config, bundleId });
+        await withAppLease(this.env, app.appId, async (lease) => {
+          const rows = await list();
+          const previous = rows.find((row) => row.email === input.email);
+          if (previous && previous.appId !== app.appId) throw unavailableGroup();
+          if (input.action === "unbind") {
+            if (!previous) return;
+            const access = await originalGroup(app, previous.groupId);
+            if (access) await unbind(this.env, access, lease, input.subject, previous);
+            else await registry.setBinding(lease, input.subject, previous.email, null, null);
+          } else {
+            if (!previous && input.tier === "user" && rows.length)
+              throw new ApplicationError(
+                409,
+                "testflight_limit",
+                "Unbind your current Apple ID first."
+              );
+            const access = await boundGroup(app);
+            if (previous && previous.groupId !== access.groupId) throw unavailableGroup();
+            await apply(this.env, access, lease, input, previous);
+          }
+        });
+        log.info("testflight:portal-updated", { operation: input.action, appId: app.appId });
+      }
+      const bindings = (await list()).map(({ email, state }) => ({ email, state }));
+      return dataResponse({ bindings });
+    } catch (error) {
+      log.warn("testflight:portal-failed", {
+        code: error instanceof ApplicationError ? error.code : "unknown",
+      });
+      if (error instanceof ApplicationError)
+        return errorResponse(error.status, error.code, error.detail);
+      return errorResponse(
+        503,
+        "testflight_pending",
+        "Could not confirm the current testing status."
+      );
+    }
+  }
+}

@@ -692,6 +692,24 @@ export async function handleGatewayRequest(request: Request, env: GatewayEnv): P
   if (url.pathname === MCP_PATH) return handleMcp(request, env);
   if (isGitHubApiPath(url.pathname)) return handleGitHubCompatibility(request, env);
 
+  if (url.pathname === "/api/actions/signing/testflight/redeem") {
+    if (request.method !== "POST")
+      return new Response(null, { status: 405, headers: { Allow: "POST" } });
+    if (
+      request.headers.get("Origin") !== url.origin ||
+      !/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type") ?? "")
+    )
+      return githubApiError(403, "forbidden", "Use the TestFlight invitation page.");
+    const ip = rateLimitIpKey(request.headers.get("CF-Connecting-IP") || "unknown");
+    const limited = rateLimitedResponse(
+      await consumeRequestLimit(env.REQUEST_LIMITER, `testflight:ip:${ip}`, 10)
+    );
+    if (limited) return limited;
+    if (!env.ACTIONS) return githubApiError(503, "service_unavailable", "Actions is unavailable.");
+    const clean = new Request(request, { headers: { "Content-Type": "application/json" } });
+    return env.ACTIONS.fetch(forwardServicePath(clean, "/api/actions"));
+  }
+
   if (
     url.pathname === "/api/actions/hosted-runners/bootstrap" ||
     url.pathname === "/api/actions/colab-runners/bootstrap" ||

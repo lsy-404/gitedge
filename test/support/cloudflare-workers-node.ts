@@ -29,6 +29,13 @@ export const tracing = {
 
 export const exports = {};
 
+export class WorkerEntrypoint<Env = unknown> {
+  constructor(
+    protected readonly ctx: ExecutionContext,
+    protected readonly env: Env
+  ) {}
+}
+
 export class DurableObject {
   protected readonly ctx: DurableObjectState;
   protected readonly env: unknown;

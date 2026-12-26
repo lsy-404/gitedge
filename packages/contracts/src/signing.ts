@@ -45,7 +45,7 @@ const appleAppId = z.string().regex(/^[1-9]\d{0,20}$/);
 const appleBuildId = z.string().regex(/^[a-zA-Z0-9-]{1,128}$/);
 
 export const SigningTestFlightInputSchema = z
-  .object({ appId: appleAppId, buildId: appleBuildId })
+  .object({ appId: appleAppId, buildId: appleBuildId, notifyMembers: z.literal(true).optional() })
   .strict();
 export type SigningTestFlightInput = z.infer<typeof SigningTestFlightInputSchema>;
 
@@ -75,6 +75,50 @@ export const SigningTestFlightSchema = z
   })
   .strict();
 export type SigningTestFlight = z.infer<typeof SigningTestFlightSchema>;
+
+export const TestFlightEmailSchema = z.string().trim().toLowerCase().pipe(z.email().max(254));
+const testerGroup = z.object({ id: appleBuildId, name: z.string(), internal: z.boolean() });
+export type SigningTesterGroup = z.infer<typeof testerGroup>;
+const targetGroup = z.object({ appId: appleAppId, groupId: appleBuildId });
+export const SigningTesterActionSchema = z.discriminatedUnion("action", [
+  targetGroup.extend({ action: z.literal("invite"), email: TestFlightEmailSchema }).strict(),
+  targetGroup.extend({ action: z.enum(["resend", "remove"]), testerId: appleBuildId }).strict(),
+  targetGroup.extend({ action: z.literal("create-code") }).strict(),
+  targetGroup.extend({ action: z.literal("revoke-code"), codeId: z.uuid() }).strict(),
+]);
+export type SigningTesterAction = z.infer<typeof SigningTesterActionSchema>;
+
+export const SigningTestersSchema = z.strictObject({
+  appId: appleAppId,
+  bundleId: SigningIosDistributionSchema.shape.bundleId,
+  groups: z.array(testerGroup),
+  groupId: appleBuildId.nullable(),
+  canInvite: z.boolean(),
+  testers: z.array(z.object({ id: appleBuildId, email: z.string().nullable(), state: z.string() })),
+  truncated: z.boolean(),
+  codes: z.array(
+    z.object({
+      id: z.uuid(),
+      hint: z.string(),
+      expiresAt: z.number().int(),
+      status: z.enum(["active", "processing"]),
+    })
+  ),
+});
+export type SigningTesters = z.infer<typeof SigningTestersSchema>;
+export const SigningTesterResultSchema = z.strictObject({
+  code: z.string().optional(),
+  expiresAt: z.number().int().optional(),
+});
+export type SigningTesterResult = z.infer<typeof SigningTesterResultSchema>;
+export const SigningCodeRedemptionSchema = z.strictObject({
+  code: z
+    .string()
+    .max(64)
+    .transform((value) => value.toUpperCase().replace(/[\s-]/g, ""))
+    .pipe(z.string().regex(/^[A-Z0-9]{20}$/)),
+  email: TestFlightEmailSchema,
+});
 
 export const SIGNING_PUBLISH_INPUT_TEMPLATES = [
   "sourceRunId",
@@ -284,6 +328,7 @@ export const SigningProfileMetadataSchema = z
     workflowOid: z.string().regex(/^[0-9a-f]{40}$/),
     workflowPath: z.string().regex(/^\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/),
     enabled: z.boolean(),
+    testFlight: z.boolean(),
     approvedAt: z.number().int().positive(),
   })
   .strict();

@@ -40,6 +40,10 @@
         "class_name": "SigningCoordinator"
       },
       {
+        "name": "TESTFLIGHT_REGISTRY",
+        "class_name": "TestFlightRegistry"
+      },
+      {
         "name": "RUNNER_DISPATCH",
         "class_name": "RunnerDispatch"
       },
@@ -59,6 +63,10 @@
       "storage": "sqlite"
     },
     "SigningCoordinator": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    },
+    "TestFlightRegistry": {
       "type": "durable-object",
       "storage": "sqlite"
     },
