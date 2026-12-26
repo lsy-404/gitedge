@@ -32,7 +32,7 @@ import {
   unassignRuntime,
 } from "./colab/session-backend";
 import { accountScope, readRunnerSettings } from "./github-quota";
-import { recentlySeenPrivateRunner } from "./hosted-runners";
+import { onDemandEligible } from "./hosted-runners";
 import type { RunnerEnv } from "./runners";
 
 const CLAIM_WINDOW_MS = 10 * 60_000;
@@ -375,17 +375,17 @@ export async function reconcileColabRunners(env: RunnerEnv, ctx: ExecutionContex
     `SELECT q.*,
       (SELECT h.connection_id FROM forge_hosted_runner_settings h WHERE h.owner_id=q.owner_id) AS github_connection,
       EXISTS (SELECT 1 FROM actions_github_quota gq JOIN namespaces qn ON qn.id=gq.namespace_id
-        WHERE qn.kind='personal' AND qn.created_by=q.owner_id AND gq.state='exhausted' AND gq.checked_at>=?) AS quota_exhausted,
+        WHERE qn.kind='personal' AND qn.created_by=q.owner_id AND gq.state='exhausted' AND gq.checked_at>=?2) AS quota_exhausted,
       (SELECT h.status FROM actions_hosted_runner_dispatches h WHERE h.job_kind=q.kind AND h.job_id=q.id) AS hosted_status
     FROM (
       SELECT 'gitedge' AS kind,j.run_id AS id,p.id AS repository_id,a.created_by AS owner_id,p.namespace_id,j.labels_json,j.timeout_minutes AS default_minutes,a.created_at
         FROM actions_runner_runs j JOIN actions_runs a ON a.id=j.run_id JOIN repositories p ON p.id=a.repository_id LEFT JOIN actions_signing_runs s ON s.run_id=j.run_id
-        WHERE j.status='queued' AND s.run_id IS NULL AND (a.created_at<=? OR NOT ${recentlySeenPrivateRunner(false)})
+        WHERE j.status='queued' AND s.run_id IS NULL AND ${onDemandEligible("gitedge")}
           AND p.deleted_at IS NULL AND p.archived=0 AND p.actions_enabled=1 AND p.actions_runner_enabled=1
       UNION ALL
       SELECT 'github',j.id,p.id,c.created_by,p.namespace_id,j.labels_json,360,j.created_at
         FROM actions_github_runner_jobs j JOIN forge_github_connections c ON c.id=j.connection_id JOIN repositories p ON p.id=c.repository_id
-        WHERE j.status='queued' AND (j.created_at<=? OR NOT ${recentlySeenPrivateRunner(false)})
+        WHERE j.status='queued' AND ${onDemandEligible("github")}
           AND c.enabled=1 AND c.runner_enabled=1 AND p.deleted_at IS NULL AND p.archived=0 AND p.actions_enabled=1
     ) q
     WHERE ${ownerReady}
@@ -394,7 +394,7 @@ export async function reconcileColabRunners(env: RunnerEnv, ctx: ExecutionContex
         AND h.status IN ('dispatching','dispatched','consumed','cancel_pending'))
     ORDER BY q.created_at,q.id LIMIT 10`
   )
-    .bind(monthStart, now - 15 * 60_000, now - 5 * 60_000, now - 15 * 60_000, now - 5 * 60_000)
+    .bind(now, monthStart)
     .all<QueuedColabJob>();
   const priorities = new Map<string, boolean>();
   for (const job of jobs.results) {

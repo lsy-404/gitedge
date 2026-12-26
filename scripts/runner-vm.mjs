@@ -572,7 +572,7 @@ export async function getVmCapacity(config, slot) {
     isolation: "vm",
     cpus: config.machine.cpus,
     memTotalMb: config.machine.memoryMiB,
-    memFreeMb: config.verified.memFreeMb,
+    memFreeMb: config.driver === "tart" ? config.machine.memoryMiB : config.verified.memFreeMb,
     diskFreeMb: Math.min(
       config.verified.diskFreeMb,
       Number((disk.bavail * disk.bsize) / BigInt(mebibyte))

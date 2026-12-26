@@ -377,10 +377,12 @@ export async function refreshDueGithubQuotas(env: QuotaEnv): Promise<void> {
   let owners: string[];
   try {
     const due = await env.DB.prepare(
-      `SELECT s.owner_id FROM forge_hosted_runner_settings s JOIN users u ON u.id=s.owner_id AND u.disabled_at IS NULL
-      JOIN namespaces n ON n.kind='personal' AND n.created_by=s.owner_id
+      `SELECT s.owner_id FROM forge_hosted_runner_settings s
+      CROSS JOIN users u ON u.id=s.owner_id AND u.disabled_at IS NULL
+      CROSS JOIN namespaces n ON n.kind='personal' AND n.slug=u.identifier AND n.created_by=s.owner_id
       LEFT JOIN actions_github_quota q ON q.namespace_id=n.id
-      WHERE (q.checked_at IS NULL OR q.checked_at<?) AND NOT (q.message=? AND q.checked_at>=?)
+      WHERE s.owner_id IS NOT NULL AND (q.checked_at IS NULL OR q.checked_at<?)
+        AND (q.message IS NOT ? OR q.checked_at IS NULL OR q.checked_at<?)
       ORDER BY COALESCE(q.checked_at,0) LIMIT ?`
     )
       .bind(
