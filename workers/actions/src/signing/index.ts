@@ -5,6 +5,7 @@ import {
   SigningProfileSchema,
   SigningCredentialKindSchema,
   SigningAppleTeamSettingsSchema,
+  SigningTestFlightInputSchema,
   SigningApplicationSchema,
   SigningReconcileDispatchSchema,
   SigningRequestSchema,
@@ -36,6 +37,7 @@ import {
 import type { IosGrantBundles, SigningEnv, SigningExecutionHooks } from "./types";
 import { REMOTE_OPERATIONS, handleRemoteOperation } from "./remote";
 import { handleAppleRemote } from "./apple-remote-signer";
+import { signingTestFlight } from "./testflight";
 import { attemptPublishDispatch, recordPublishDispatch } from "./publish";
 import {
   ApplicationError,
@@ -1308,6 +1310,16 @@ async function handleApplicationRoute(
   }
 
   if (path[1] === "apple-team") {
+    if (path.length === 3 && path[2] === "testflight") {
+      const denied = humanSessionError(user);
+      if (denied) return denied;
+      if (!read && method !== "POST") return unsupported();
+      const profile = SigningProfileSchema.shape.name.parse(url.searchParams.get("profile"));
+      const selection = read
+        ? undefined
+        : SigningTestFlightInputSchema.parse(await readJsonLimited(request, 1024));
+      return dataResponse(await signingTestFlight(env, user.id, repository.id, profile, selection));
+    }
     if (path.length === 2) {
       if (read) return dataResponse(await appleTeamStatus(env, user.id, repository.id));
       if (method !== "POST") return unsupported();

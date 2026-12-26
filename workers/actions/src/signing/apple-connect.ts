@@ -33,7 +33,9 @@ interface Failure {
 
 type Outcome<T> = { ok: true; value: T } | Failure;
 
+export type { Client as AppleConnectClient, Outcome as AppleConnectResult };
 const API_ORIGIN = "https://api.appstoreconnect.apple.com";
+export { API_ORIGIN as APPLE_CONNECT_ORIGIN };
 const REQUEST_TIMEOUT_MS = 15_000;
 const LIST_BODY_BYTES = 4_194_304;
 const ITEM_BODY_BYTES = 1_048_576;
@@ -159,6 +161,8 @@ class Client {
     url: string,
     body?: unknown
   ): Promise<Outcome<unknown>> {
+    if (!url.startsWith(`${API_ORIGIN}/`))
+      return failure("apple_connect_response_invalid", "Unexpected App Store Connect origin");
     let response: Response;
     try {
       response = await fetch(url, {
@@ -426,12 +430,17 @@ async function replaceProfile(
   };
 }
 
+export async function appleConnectClient(key: AppleConnectKey): Promise<Outcome<Client>> {
+  const token = await signToken(key);
+  return token.ok ? { ok: true, value: new Client(token.value) } : token;
+}
+
 export async function provisionIosDevelopmentProfiles(
   input: AppleProvisionInput
 ): Promise<AppleProvisionResult> {
-  const token = await signToken(input.key);
-  if (!token.ok) return token;
-  const client = new Client(token.value);
+  const connected = await appleConnectClient(input.key);
+  if (!connected.ok) return connected;
+  const client = connected.value;
   const notes: string[] = [];
 
   const certificate = await findCertificate(client, input.certificate);

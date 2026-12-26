@@ -41,6 +41,41 @@ export const SigningIosDistributionSchema = z
   .strict();
 export type SigningIosDistribution = z.infer<typeof SigningIosDistributionSchema>;
 
+const appleAppId = z.string().regex(/^[1-9]\d{0,20}$/);
+const appleBuildId = z.string().regex(/^[a-zA-Z0-9-]{1,128}$/);
+
+export const SigningTestFlightInputSchema = z
+  .object({ appId: appleAppId, buildId: appleBuildId })
+  .strict();
+export type SigningTestFlightInput = z.infer<typeof SigningTestFlightInputSchema>;
+
+export const SigningTestFlightSchema = z
+  .object({
+    appId: appleAppId,
+    bundleId: SigningIosDistributionSchema.shape.bundleId,
+    builds: z
+      .array(
+        z
+          .object({
+            id: appleBuildId,
+            version: z.string(),
+            build: z.string(),
+            processingState: z.string(),
+            internalState: z.string().nullable(),
+            externalState: z.string().nullable(),
+            internalOnly: z.boolean(),
+            expired: z.boolean(),
+            expirationDate: z.string().nullable(),
+            groups: z.array(z.string()),
+            canPrepare: z.boolean(),
+          })
+          .strict()
+      )
+      .max(5),
+  })
+  .strict();
+export type SigningTestFlight = z.infer<typeof SigningTestFlightSchema>;
+
 export const SIGNING_PUBLISH_INPUT_TEMPLATES = [
   "sourceRunId",
   "sourceCommitOid",

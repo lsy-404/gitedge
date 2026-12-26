@@ -1,13 +1,17 @@
 import type { MergeCandidate } from "../../../../packages/contracts/src/merge-candidates";
 import type { MergeRequirements } from "../../../../packages/contracts/src/merge-requirements";
 import type { PublicProfile } from "../../../../packages/contracts/src/profiles";
-import { SigningIosDistributionSchema } from "../../../../packages/contracts/src/signing";
+import {
+  SigningIosDistributionSchema,
+  SigningTestFlightSchema,
+} from "../../../../packages/contracts/src/signing";
 import type {
   SigningAcceptedResponse,
   SigningIosDistribution,
   SigningIpaUploadInput,
   SigningRequest,
   SigningRequestEntry,
+  SigningTestFlight,
 } from "../../../../packages/contracts/src/signing";
 import type {
   AccountProfile,
@@ -758,6 +762,20 @@ export const api = {
     request<unknown>(
       `/api/actions/signing/requests/${encodeURIComponent(requestId)}/ios-distribution?repositoryId=${encodeURIComponent(repositoryId)}`
     ).then((data): SigningIosDistribution => SigningIosDistributionSchema.parse(data)),
+  signingTestFlight: (
+    repositoryId: string,
+    profile: string,
+    selection?: { appId: string; buildId: string }
+  ) =>
+    request<unknown>(
+      `${signingPath("/apple-team/testflight", repositoryId)}&profile=${encodeURIComponent(profile)}`,
+      selection
+        ? {
+            method: "POST",
+            body: JSON.stringify(selection),
+          }
+        : undefined
+    ).then((data): SigningTestFlight => SigningTestFlightSchema.parse(data)),
   signingRequestStatus: (repositoryId: string, id: string) =>
     request<SigningRequest>(
       `/api/actions/signing/requests/${encodeURIComponent(id)}?repositoryId=${encodeURIComponent(repositoryId)}`

@@ -12,10 +12,13 @@ import type {
   SigningRequest,
   SigningIosDistribution,
   SigningIosDistributionMode,
+  SigningTestFlight,
 } from "../../../../packages/contracts/src/signing";
-import { api, errorMessage } from "../lib/api";
+import { ApiError, api, errorMessage } from "../lib/api";
+import { useReauthRetry } from "../lib/reauth";
 import type { BadgeTone } from "../lib/tasks";
 import NoticeBar from "./NoticeBar.vue";
+import ReauthPrompt from "./ReauthPrompt.vue";
 import SelectField from "./SelectField.vue";
 import StatusBadge from "./StatusBadge.vue";
 import StatusState from "./StatusState.vue";
@@ -25,6 +28,100 @@ const entries = ref<SigningRequestEntry[]>([]);
 const truncated = ref(false);
 const loading = ref(true);
 const error = ref("");
+const reauth = useReauthRetry();
+const testFlight = ref<{ request: SigningRequest; data: SigningTestFlight } | null>(null);
+const testFlightBusy = ref("");
+const testFlightError = ref("");
+const testFlightPanel = ref<HTMLElement>();
+const testFlightErrorKeys: Record<string, string> = {
+  apple_connect_missing: "testFlightErrorMissing",
+  apple_connect_unauthorized: "testFlightErrorUnauthorized",
+  apple_connect_unavailable: "testFlightErrorUnavailable",
+  apple_connect_rejected: "testFlightErrorRejected",
+  apple_connect_response_invalid: "testFlightErrorInvalid",
+  testflight_app_missing: "testFlightErrorAppMissing",
+  testflight_build_unavailable: "testFlightErrorBuildUnavailable",
+  testflight_group_unavailable: "testFlightErrorGroupUnavailable",
+};
+
+function flightError(cause: unknown): string {
+  const key = cause instanceof ApiError && cause.code ? testFlightErrorKeys[cause.code] : undefined;
+  return key ? t(key) : errorMessage(cause, t);
+}
+
+const flightStateKeys: Record<string, string> = {
+  PROCESSING: "testFlightState_PROCESSING",
+  VALID: "testFlightState_VALID",
+  FAILED: "testFlightState_FAILED",
+  INVALID: "testFlightState_INVALID",
+  PROCESSING_EXCEPTION: "testFlightState_PROCESSING_EXCEPTION",
+  MISSING_EXPORT_COMPLIANCE: "testFlightState_MISSING_EXPORT_COMPLIANCE",
+  IN_EXPORT_COMPLIANCE_REVIEW: "testFlightState_IN_EXPORT_COMPLIANCE_REVIEW",
+  READY_FOR_BETA_TESTING: "testFlightState_READY_FOR_BETA_TESTING",
+  IN_BETA_TESTING: "testFlightState_IN_BETA_TESTING",
+  EXPIRED: "testFlightState_EXPIRED",
+  READY_FOR_BETA_SUBMISSION: "testFlightState_READY_FOR_BETA_SUBMISSION",
+  WAITING_FOR_BETA_REVIEW: "testFlightState_WAITING_FOR_BETA_REVIEW",
+  IN_BETA_REVIEW: "testFlightState_IN_BETA_REVIEW",
+  BETA_REJECTED: "testFlightState_BETA_REJECTED",
+  BETA_APPROVED: "testFlightState_BETA_APPROVED",
+  NOT_APPLICABLE: "testFlightState_NOT_APPLICABLE",
+};
+
+function flightState(state: string | null): string {
+  if (!state) return t("testFlightUnknown");
+  const key = flightStateKeys[state];
+  return key ? t(key) : state;
+}
+
+async function openTestFlight(request: SigningRequest): Promise<void> {
+  if (testFlightBusy.value || reauth.pending.value) return;
+  testFlightBusy.value = request.id;
+  testFlightError.value = "";
+  testFlight.value = null;
+  try {
+    const data = await api.signingTestFlight(request.repositoryId, request.profile);
+    testFlight.value = { request, data };
+  } catch (cause) {
+    testFlightError.value = flightError(cause);
+  } finally {
+    testFlightBusy.value = "";
+    await nextTick();
+    testFlightPanel.value?.focus({ preventScroll: true });
+    testFlightPanel.value?.scrollIntoView({ block: "nearest" });
+  }
+}
+
+async function prepareTestFlight(
+  request: SigningRequest,
+  appId: string,
+  buildId: string
+): Promise<void> {
+  const current = testFlight.value;
+  if (
+    testFlightBusy.value ||
+    !current ||
+    current.request.id !== request.id ||
+    current.data.appId !== appId ||
+    !current.data.builds.some((build) => build.id === buildId && build.canPrepare)
+  )
+    return;
+  testFlightBusy.value = buildId;
+  testFlightError.value = "";
+  try {
+    const data = await api.signingTestFlight(request.repositoryId, request.profile, {
+      appId,
+      buildId,
+    });
+    if (testFlight.value?.request.id === request.id && testFlight.value.data.appId === appId)
+      testFlight.value = { request, data };
+  } catch (cause) {
+    if (reauth.intercept(cause, () => prepareTestFlight(request, appId, buildId))) return;
+    testFlightError.value = flightError(cause);
+  } finally {
+    testFlightBusy.value = "";
+  }
+}
 const distribution = ref<{
   request: SigningRequest;
   share: string;
@@ -143,8 +240,11 @@ function availableUntil(request: SigningRequest): number | null {
 }
 
 async function load(): Promise<void> {
+  if (testFlightBusy.value || reauth.pending.value) return;
   controller?.abort();
   distribution.value = null;
+  testFlight.value = null;
+  testFlightError.value = "";
   const current = new AbortController();
   controller = current;
   loading.value = true;
@@ -181,7 +281,13 @@ onUnmounted(() => {
           :to="{ path: '/settings/account', query: { section: 'runners' } }"
           >{{ t("codeSigningManage") }}</RouterLink
         >
-        <FluentButton type="button" tone="subtle" :busy="loading" @click="load">
+        <FluentButton
+          type="button"
+          tone="subtle"
+          :busy="loading"
+          :disabled="!!testFlightBusy || !!reauth.pending.value"
+          @click="load"
+        >
           {{ t("refresh") }}
         </FluentButton>
       </div>
@@ -227,6 +333,19 @@ onUnmounted(() => {
               }}<template v-if="failure.detail"> · {{ failure.detail }}</template>
             </div>
           </div>
+          <FluentButton
+            v-if="
+              request.stage === 'ios_sign' &&
+              request.state === 'succeeded' &&
+              submission.sourceRepositoryId !== SIGNING_UPLOAD_SOURCE
+            "
+            type="button"
+            size="small"
+            :busy="testFlightBusy === request.id"
+            :disabled="!!testFlightBusy || !!reauth.pending.value"
+            @click="openTestFlight(request)"
+            >{{ t("testFlightOpen") }}</FluentButton
+          >
           <div v-if="share" class="settings-actions">
             <a
               v-if="request.stage === 'ios_sign'"
@@ -262,6 +381,104 @@ onUnmounted(() => {
       <p v-if="truncated" class="row-meta">
         {{ t("codeSigningTruncated", { count: entries.length }) }}
       </p>
+    </section>
+    <section
+      v-if="testFlight || testFlightError"
+      ref="testFlightPanel"
+      tabindex="-1"
+      class="box distribution-panel"
+      :aria-label="t('testFlightOpen')"
+    >
+      <div class="box-header">
+        <strong>TestFlight</strong>
+        <FluentButton
+          v-if="testFlight"
+          type="button"
+          tone="subtle"
+          :disabled="!!testFlightBusy || !!reauth.pending.value"
+          @click="openTestFlight(testFlight.request)"
+          >{{ t("refresh") }}</FluentButton
+        >
+        <FluentButton
+          type="button"
+          tone="subtle"
+          :disabled="!!testFlightBusy || !!reauth.pending.value"
+          @click="
+            testFlight = null;
+            testFlightError = '';
+          "
+          >{{ t("close") }}</FluentButton
+        >
+      </div>
+      <div class="distribution-content">
+        <NoticeBar v-if="testFlightError" intent="error">{{ testFlightError }}</NoticeBar>
+        <template v-if="reauth.pending.value">
+          <ReauthPrompt @confirmed="reauth.confirmed" />
+          <FluentButton type="button" @click="reauth.pending.value = null">{{
+            t("cancel")
+          }}</FluentButton>
+        </template>
+        <template v-if="testFlight">
+          <p>{{ t("testFlightLatest") }}</p>
+          <p>Bundle ID · {{ testFlight.data.bundleId }}</p>
+          <a
+            :href="`https://appstoreconnect.apple.com/apps/${encodeURIComponent(testFlight.data.appId)}/testflight/ios`"
+            target="_blank"
+            rel="noopener noreferrer"
+            >{{ t("testFlightApple") }}</a
+          >
+          <p v-if="!testFlight.data.builds.length">{{ t("testFlightEmpty") }}</p>
+          <div v-for="build in testFlight.data.builds" :key="build.id" class="flight-build">
+            <strong>{{
+              t("testFlightVersionBuild", { version: build.version, build: build.build })
+            }}</strong>
+            <div>
+              {{ t("testFlightProcessing", { state: flightState(build.processingState) }) }}
+            </div>
+            <div>
+              {{
+                t("testFlightInternalState", {
+                  state: flightState(build.internalState),
+                })
+              }}
+            </div>
+            <div v-if="!build.internalOnly && build.externalState">
+              {{ t("testFlightExternalState", { state: flightState(build.externalState) }) }}
+            </div>
+            <div>
+              {{
+                build.internalOnly ? t("testFlightInternalOnly") : t("testFlightNotInternalOnly")
+              }}
+            </div>
+            <div>
+              {{
+                build.expired
+                  ? t("testFlightExpired")
+                  : build.expirationDate
+                    ? t("testFlightExpires", { date: d(Date.parse(build.expirationDate), "long") })
+                    : t("testFlightNoExpiration")
+              }}
+            </div>
+            <div>
+              {{
+                t("testFlightGroups", {
+                  groups: build.groups.join(", ") || t("testFlightNoGroups"),
+                })
+              }}
+            </div>
+            <template v-if="build.canPrepare"
+              ><p>{{ t("testFlightPrepareHint") }}</p>
+              <FluentButton
+                type="button"
+                :busy="testFlightBusy === build.id"
+                :disabled="!!testFlightBusy || !!reauth.pending.value"
+                @click="prepareTestFlight(testFlight.request, testFlight.data.appId, build.id)"
+                >{{ t("testFlightPrepare") }}</FluentButton
+              ></template
+            >
+          </div>
+        </template>
+      </div>
     </section>
     <section
       v-if="distribution"
@@ -330,6 +547,14 @@ onUnmounted(() => {
   flex-wrap: wrap;
 }
 .distribution-command code {
+  overflow-wrap: anywhere;
+}
+.flight-build {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  border-top: 1px solid var(--border-muted);
+  padding-top: var(--space-3);
   overflow-wrap: anywhere;
 }
 </style>
