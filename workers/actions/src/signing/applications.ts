@@ -881,7 +881,10 @@ async function provisionOutcome(
     development.certificate_password
   );
   const result = await provisionIosDevelopmentProfiles({ key, certificate, bundles });
-  if (!result.ok) return { state: "failed", detail: `${result.code}: ${result.detail}` };
+  if (!result.ok) {
+    const step = result.step ? ` (${result.step})` : "";
+    return { state: "failed", detail: `${result.code}${step}: ${result.detail}` };
+  }
   const declared = new Set(bundles.map((bundle) => bundle.identifier));
   const stored = z
     .array(

@@ -354,7 +354,7 @@ async function ensureCapabilities(
   }
   const enabled = await client.list(
     `/v1/bundleIds/${encodeURIComponent(bundleId)}/bundleIdCapabilities`,
-    { limit: "200" },
+    {},
     capabilitySchema,
     MAX_PAGES * 200
   );
