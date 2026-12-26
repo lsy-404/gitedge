@@ -74,7 +74,7 @@ GitHub 连接凭证须有目标仓库的 Actions 写入权限才能请求自动�
 
 ## 按需层级
 
-GitHub 托管与 Colab 是两个按需层级，触发时机相同：没有匹配的私有 runner 在 5 分钟内出现过时立即触发，否则任务排队满 15 分钟后触发。两个层级之间按 `onDemandPriority` 中 `github-hosted` 与 `colab` 的先后决定：默认 GitHub 托管在前，只有它无法接单（未启用应急 runner、额度状态为 `exhausted`，或该任务的 GitHub 派发已失败，例如镜像不支持）且账户启用了 Colab 时才创建 Colab 派发；把 `colab` 排到前面则先用 Colab，Colab 派发进行期间 GitHub 层级不再派发，失败后再由 GitHub 接手。定时任务先处理 Colab 再处理 GitHub，保证 Colab 优先时能先占住任务。
+GitHub 托管与 Colab 是两个按需层级，触发时机相同：没有匹配的私有 runner 在 5 分钟内出现过时立即触发，否则任务排队满 15 分钟后触发。签名任务匹配私有 runner 时，会排除已上报宿主机内存不足、无法启动新虚拟机的节点。两个层级之间按 `onDemandPriority` 中 `github-hosted` 与 `colab` 的先后决定：默认 GitHub 托管在前，只有它无法接单（未启用应急 runner、额度状态为 `exhausted`，或该任务的 GitHub 派发已失败，例如镜像不支持）且账户启用了 Colab 时才创建 Colab 派发；把 `colab` 排到前面则先用 Colab，Colab 派发进行期间 GitHub 层级不再派发，失败后再由 GitHub 接手。定时任务先处理 Colab 再处理 GitHub，保证 Colab 优先时能先占住任务。
 
 Colab 派发还要求账户已连接 Google 账号（需付费 Colab 方案，账号无授权错误），并且任务能在 Colab 上运行：Colab 运行时是 Ubuntu Linux x64 的 CPU 运行时；要求 Windows、macOS、ARM、`GPU-*` 或 `VRAM-*` 的任务以及签名任务不会派往 Colab。会话时长为 `need-time`（或作业超时）加 30 分钟准备时间，上限为付费方案的 24 小时。每个任务一个 Colab 会话，状态与接口见 [GitEdge Actions](actions.md#on-demand-tiers)。
 
