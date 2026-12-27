@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 
+export class SshGuestReadinessTimeout extends Error {}
+
 const maximumOutput = 64 * 1024;
 const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 
@@ -45,12 +47,14 @@ export async function createSshGuest(config, context, dispose) {
     `${config.sshUser}@${config.guestNetwork.address}`,
   ];
   let child;
-  const execute = (request) => {
+  const execute = (request, timeout) => {
     if (context.signal?.aborted) throw context.signal.reason;
     const command = `sudo -n -- ${quote(config.guestNode)} ${quote(config.sshAgentPath)}`;
     child = spawn(ssh, [...options, command], {
       env: config.hostEnvironment,
-      stdio: ["pipe", "pipe", "pipe"],
+      timeout,
+      // Windows OpenSSH needs overlapped handles to finish reading piped requests.
+      stdio: "overlapped",
       windowsHide: true,
     });
     const running = child;
@@ -81,18 +85,23 @@ export async function createSshGuest(config, context, dispose) {
   };
   const deadline = Date.now() + 180_000;
   while (true) {
-    const probe = execute({
-      op: "exec",
-      command: "/usr/bin/true",
-      args: [],
-      cwd: config.guestRoot,
-      env: {},
-      input: "",
-    });
+    const probe = execute(
+      {
+        op: "exec",
+        command: "/usr/bin/true",
+        args: [],
+        cwd: config.guestRoot,
+        env: {},
+        input: "",
+      },
+      Math.min(15_000, Math.max(1, deadline - Date.now()))
+    );
     const result = await probe.done;
     if (result.code === 0) break;
-    if (Date.now() >= deadline)
-      throw new Error(`SSH guest readiness failed: ${result.stderr.toString("utf8")}`);
+    if (Date.now() + 2000 >= deadline)
+      throw new SshGuestReadinessTimeout(
+        `SSH guest readiness failed: ${result.stderr.toString("utf8").trim() || "probe timed out"}`
+      );
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
   let started = false;

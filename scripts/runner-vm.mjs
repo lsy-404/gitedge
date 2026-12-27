@@ -15,6 +15,7 @@ import os from "node:os";
 import { readFileSync } from "node:fs";
 import { createHypervVm, recoverHypervVm } from "./runner-vm/hyperv.mjs";
 import { createQemuVm, recoverQemuVm } from "./runner-vm/qemu.mjs";
+import { SshGuestReadinessTimeout } from "./runner-vm/ssh-guest.mjs";
 import { createTartVm, recoverTartVm, validateTartPool } from "./runner-vm/tart.mjs";
 import { LAUNCHER_VERSION } from "./runner-launcher.mjs";
 
@@ -309,6 +310,17 @@ export async function recoverJobVms(pool) {
 export class VmCleanupError extends AggregateError {}
 
 export async function createJobVm(config, signal, address = config.addresses[0]) {
+  try {
+    return await bootJobVm(config, signal, address);
+  } catch (error) {
+    if (config.driver !== "qemu" || signal?.aborted || !(error instanceof SshGuestReadinessTimeout))
+      throw error;
+    console.warn("QEMU guest did not become ready. Retrying once with a fresh VM.");
+    return bootJobVm(config, signal, address);
+  }
+}
+
+async function bootJobVm(config, signal, address) {
   const id = randomUUID();
   const directory = path.join(config.vmRoot, "runs", id);
   await mkdir(directory, { recursive: true, mode: 0o700 });
