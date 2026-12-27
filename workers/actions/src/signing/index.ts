@@ -940,11 +940,12 @@ export async function handleSigningRoute(
       const now = Date.now();
       return dataResponse({
         requests: await Promise.all(
-          requests.slice(0, RECENT_SIGNING_LIMIT).map(async (entry) => ({
+          requests.slice(0, RECENT_SIGNING_LIMIT).map(async ({ retained, ...entry }) => ({
             ...entry,
-            share: signingOutputAvailable(entry.request, now)
-              ? await signingSharePath(env, entry.request)
-              : null,
+            share:
+              retained && signingOutputAvailable(entry.request, now)
+                ? await signingSharePath(env, entry.request)
+                : null,
           }))
         ),
         truncated: requests.length > RECENT_SIGNING_LIMIT,

@@ -85,6 +85,7 @@ export class SigningCoordinator extends DurableObject<SigningEnv> {
         UNIQUE(repository_id, idempotency_key)
       );
       CREATE INDEX IF NOT EXISTS signing_requests_owner ON signing_requests(owner_id, repository_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS signing_requests_recent ON signing_requests(owner_id, created_at DESC);
       CREATE TABLE IF NOT EXISTS signing_uploads (
         request_id TEXT PRIMARY KEY REFERENCES signing_requests(id) ON DELETE CASCADE,
         upload_id TEXT NOT NULL,
@@ -419,13 +420,15 @@ export class SigningCoordinator extends DurableObject<SigningEnv> {
 
   listRecent(ownerId: string, limit: number) {
     return this.ctx.storage.sql
-      .exec<StoredRow>(
-        "SELECT * FROM signing_requests WHERE owner_id=? ORDER BY created_at DESC LIMIT ?",
+      .exec<StoredRow & { retained: number }>(
+        `SELECT r.*, EXISTS(SELECT 1 FROM signing_results s WHERE s.request_id=r.id) AS retained
+         FROM signing_requests r WHERE r.owner_id=? ORDER BY r.created_at DESC LIMIT ?`,
         ownerId,
         limit + 1
       )
       .toArray()
       .map((row) => ({
+        retained: row.retained === 1,
         request: this.public(row),
         submission: SigningSubmissionSchema.parse(JSON.parse(row.submission_json)),
         failure: row.state === "failed" ? this.failure(row) : null,

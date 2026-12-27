@@ -132,8 +132,8 @@ async function copyLink(request: SigningRequest, share: string): Promise<void> {
   }
 }
 
-function availableUntil(request: SigningRequest): number | null {
-  if (request.state !== "succeeded" || request.completedAt === null) return null;
+function availableUntil({ request, share }: SigningRequestEntry): number | null {
+  if (!share || request.completedAt === null) return null;
   const until = request.completedAt + SIGNING_RETENTION_MS;
   return until > Date.now() ? until : null;
 }
@@ -263,9 +263,8 @@ onUnmounted(() => {
                   : d(entry.request.completedAt, "long")
               }}</span
             >
-            <span v-if="availableUntil(entry.request) !== null"
-              >{{ t("codeSigningAvailableUntil") }}
-              {{ d(availableUntil(entry.request)!, "long") }}</span
+            <span v-if="availableUntil(entry) !== null"
+              >{{ t("codeSigningAvailableUntil") }} {{ d(availableUntil(entry)!, "long") }}</span
             >
           </div>
           <div v-if="entry.failure" class="row-meta signing-failure">
@@ -285,7 +284,7 @@ onUnmounted(() => {
           >
           <template v-if="entry.share">
             <FluentButton
-              v-if="supportsDistribution(entry) && availableUntil(entry.request) !== null"
+              v-if="supportsDistribution(entry) && availableUntil(entry) !== null"
               type="button"
               size="small"
               :aria-expanded="isOpen(entry.request.id, 'distribution')"
