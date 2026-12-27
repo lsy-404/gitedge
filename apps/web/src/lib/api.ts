@@ -11,6 +11,7 @@ import type {
   SigningAcceptedResponse,
   SigningIosDistribution,
   SigningIpaUploadInput,
+  SigningApkUploadInput,
   SigningRequest,
   SigningRequestEntry,
   SigningTestFlight,
@@ -805,6 +806,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(input),
     }),
+  submitSigningApk: (repositoryId: string, input: SigningApkUploadInput) =>
+    request<SigningAcceptedResponse>(signingPath("/apk", repositoryId), {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   uploadSigningSourcePart: (
     repositoryId: string,
     id: string,
@@ -888,16 +894,21 @@ export const api = {
   installSigningCredential: (
     repositoryId: string,
     kind: SigningCredentialKind,
-    credentials: unknown
+    credentials: unknown,
+    profile?: { profile: string; revision: string }
   ) =>
     request<SigningCredentialsStatus>(signingPath("/credentials", repositoryId), {
       method: "POST",
-      body: JSON.stringify({ kind, credentials }),
+      body: JSON.stringify({ kind, credentials, ...profile }),
     }),
-  removeSigningCredential: (repositoryId: string, kind: SigningCredentialKind) =>
+  removeSigningCredential: (
+    repositoryId: string,
+    kind: SigningCredentialKind,
+    profile?: { profile: string; revision: string }
+  ) =>
     request<SigningCredentialsStatus>(signingPath("/credentials", repositoryId), {
       method: "DELETE",
-      body: JSON.stringify({ kind }),
+      body: JSON.stringify({ kind, ...profile }),
     }),
   installSigningAppleProfile: (repositoryId: string, bundleId: string, profile: string) =>
     request<SigningAppleTeamStatus>(signingPath("/apple-team/profiles", repositoryId), {

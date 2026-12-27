@@ -13,6 +13,7 @@ import AccountRunnerSigningProfiles from "./AccountRunnerSigningProfiles.vue";
 import SigningCredentials from "./SigningCredentials.vue";
 import SigningAppleTeam from "./SigningAppleTeam.vue";
 import SigningIpaUpload from "./SigningIpaUpload.vue";
+import SigningApkUpload from "./SigningApkUpload.vue";
 import SigningApplications from "./SigningApplications.vue";
 import SigningTrustedSources from "./SigningTrustedSources.vue";
 
@@ -20,6 +21,7 @@ const { t } = useI18n();
 const router = useRouter();
 const route = useRoute();
 defineProps<{ manage: boolean; upload: boolean }>();
+const emit = defineEmits<{ history: [] }>();
 const groups = [
   { key: "profiles", label: "runnerProfileGroup" },
   { key: "apple", label: "signingAppleTitle" },
@@ -108,6 +110,13 @@ onUnmounted(() => {
     </section>
     <template v-else>
       <SigningIpaUpload v-show="upload" :repository-id="repository.id" />
+      <SigningApkUpload
+        id="runner-apk-upload"
+        v-show="upload"
+        :repository-id="repository.id"
+        :active="upload"
+        @history="emit('history')"
+      />
       <template v-if="manage">
         <div
           class="settings-actions service-groups"

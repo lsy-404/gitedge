@@ -7,6 +7,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   readdir,
   rm,
@@ -80,6 +81,7 @@ const androidFailureCodes = new Set([
   "apk_package",
   "apk_version",
   "apk_debuggable",
+  "apk_signed",
   "native_command",
   "native_timeout",
   "signature_verification",
@@ -216,6 +218,51 @@ export async function extractAndroidSourceArchive(file, destination, maxBytes) {
   }
 }
 
+async function hasApkSignature(file) {
+  const handle = await open(file, "r");
+  try {
+    const { size } = await handle.stat();
+    const length = Math.min(size, 65_557);
+    const tail = Buffer.alloc(length);
+    await handle.read(tail, 0, length, size - length);
+    let end = length - 22;
+    while (end >= 0) {
+      if (
+        tail.readUInt32LE(end) === 0x06054b50 &&
+        end + 22 + tail.readUInt16LE(end + 20) === length
+      )
+        break;
+      end--;
+    }
+    if (end < 0) throw new RunnerFailure("apk_metadata");
+    const directory = tail.readUInt32LE(end + 16);
+    if (directory === 0xffffffff || directory > size - 22) throw new RunnerFailure("apk_metadata");
+    if (directory >= 24) {
+      const footer = Buffer.alloc(24);
+      await handle.read(footer, 0, footer.length, directory - footer.length);
+      if (footer.subarray(8).equals(Buffer.from("APK Sig Block 42"))) return true;
+    }
+  } finally {
+    await handle.close();
+  }
+  const zip = await new Promise((resolve, reject) =>
+    yauzl.open(file, { lazyEntries: true, strictFileNames: true }, (error, value) =>
+      error ? reject(error) : resolve(value)
+    )
+  );
+  return new Promise((resolve, reject) => {
+    zip.on("error", reject);
+    zip.on("entry", (entry) => {
+      if (/^META-INF\/(?:[^/]+\.(?:SF|RSA|DSA|EC)|SIG-[^/]+)$/i.test(entry.fileName)) {
+        zip.close();
+        resolve(true);
+      } else zip.readEntry();
+    });
+    zip.on("end", () => resolve(false));
+    zip.readEntry();
+  });
+}
+
 export function parseBadging(output) {
   if (typeof output !== "string") return null;
   const match = /^package: name='([^']+)' versionCode='(\d+)' versionName='([^']*)'/m.exec(output);
@@ -280,25 +327,29 @@ async function runAndroid(manifestInput, artifactZip, outputDirectory, credentia
       `sha256:${await fileDigest(artifactZip)}` !== manifest.input_digest
     )
       throw new RunnerFailure("input_digest");
-    const outer = path.join(work, "outer");
-    await mkdir(outer, { mode: 0o700 });
-    await extractAndroidSourceArchive(artifactZip, outer, manifest.max_artifact_bytes);
-
-    phase = "source";
+    let unsigned = artifactZip;
     let source;
-    try {
-      source = androidSourceMetadataSchema.parse(
-        JSON.parse(await readFile(path.join(outer, "source.json"), "utf8"))
-      );
-    } catch {
-      throw new RunnerFailure("source_binding");
+    if (manifest.input_kind !== "apk") {
+      const outer = path.join(work, "outer");
+      await mkdir(outer, { mode: 0o700 });
+      await extractAndroidSourceArchive(artifactZip, outer, manifest.max_artifact_bytes);
+      unsigned = path.join(outer, "unsigned.apk");
+
+      phase = "source";
+      try {
+        source = androidSourceMetadataSchema.parse(
+          JSON.parse(await readFile(path.join(outer, "source.json"), "utf8"))
+        );
+      } catch {
+        throw new RunnerFailure("source_binding");
+      }
+      if (
+        source.package_name !== manifest.package_name ||
+        source.version !== manifest.version ||
+        source.source_sha !== manifest.source_sha
+      )
+        throw new RunnerFailure("source_binding");
     }
-    if (
-      source.package_name !== manifest.package_name ||
-      source.version !== manifest.version ||
-      source.source_sha !== manifest.source_sha
-    )
-      throw new RunnerFailure("source_binding");
 
     phase = "tools";
     const tools = await findAndroidBuildTools();
@@ -306,17 +357,25 @@ async function runAndroid(manifestInput, artifactZip, outputDirectory, credentia
     const java = javaCommand();
 
     phase = "apk_metadata";
-    const unsigned = path.join(outer, "unsigned.apk");
     const info = await badging(tools, unsigned);
     if (info.packageName !== manifest.package_name) throw new RunnerFailure("apk_package");
-    if (info.versionName !== manifest.version || info.versionCode !== source.version_code)
+    if (
+      info.versionName !== manifest.version ||
+      !Number.isSafeInteger(info.versionCode) ||
+      info.versionCode < 1 ||
+      info.versionCode > 2_100_000_000 ||
+      (source && info.versionCode !== source.version_code)
+    )
       throw new RunnerFailure("apk_version");
     if (info.debuggable) throw new RunnerFailure("apk_debuggable");
+    if (manifest.input_kind === "apk" && (await hasApkSignature(unsigned)))
+      throw new RunnerFailure("apk_signed");
 
     phase = "align";
     const aligned = path.join(work, "aligned.apk");
-    await command(tools.zipalign, ["-p", "-f", "4", unsigned, aligned]);
-    await command(tools.zipalign, ["-c", "-p", "4", aligned]);
+    const pageAlignment = Number(tools.version.split(".")[0]) >= 35 ? ["-P", "16"] : ["-p"];
+    await command(tools.zipalign, [...pageAlignment, "-f", "4", unsigned, aligned]);
+    await command(tools.zipalign, ["-c", ...pageAlignment, "4", aligned]);
 
     phase = "credentials";
     const credentials = parseGrant(
@@ -390,12 +449,26 @@ async function runAndroid(manifestInput, artifactZip, outputDirectory, credentia
       signed,
     ]);
     const verification = parseApksignerVerification(stdout);
-    if (!verification?.verifies) throw new RunnerFailure("signature_verification");
-    if (!verification.v2 || !verification.v3) throw new RunnerFailure("signature_schemes");
-    if (verification.signers !== 1 || verification.digests.length !== 1)
-      throw new RunnerFailure("signature_signers");
-    if (verification.digests[0] !== manifest.certificate_sha256)
-      throw new RunnerFailure("certificate_mismatch");
+    const schemeOutput = await command(java, [
+      "-jar",
+      tools.apksignerJar,
+      "verify",
+      "--verbose",
+      "--print-certs",
+      "--min-sdk-version",
+      "24",
+      signed,
+    ]);
+    const schemes = parseApksignerVerification(schemeOutput.stdout);
+    if (!verification?.verifies || !schemes?.verifies)
+      throw new RunnerFailure("signature_verification");
+    if (!schemes.v2 || !schemes.v3) throw new RunnerFailure("signature_schemes");
+    for (const result of [verification, schemes]) {
+      if (result.signers !== 1 || result.digests.length !== 1)
+        throw new RunnerFailure("signature_signers");
+      if (result.digests[0] !== manifest.certificate_sha256)
+        throw new RunnerFailure("certificate_mismatch");
+    }
     const signedInfo = await badging(tools, signed);
     if (
       signedInfo.packageName !== info.packageName ||

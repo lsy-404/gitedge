@@ -5,7 +5,7 @@ import type {
   SigningProfile,
 } from "../../../../packages/contracts/src/signing";
 import { bytesToBase64 } from "../../../../src/worker/common/encoding";
-import { storedCredentialRow } from "./services";
+import { digest, storedCredentialRow } from "./services";
 import type { SigningEnv } from "./types";
 
 export type RemoteKeyType = "rsa" | "ec-p256" | "ec-p384";
@@ -175,6 +175,20 @@ export function pkcs12LeafCertificate(p12: string, password: string): string {
   return bytesToBase64(parsePkcs12(p12, [password]).chain[0]!);
 }
 
+export async function matchesAndroidCertificate(
+  credentials: Record<string, unknown>,
+  expected: string
+): Promise<boolean> {
+  try {
+    const source = credentialsFor("android", credentials)!;
+    const { chain, pkcs8 } = parsePkcs12(source.p12, source.passwords, source.alias);
+    keyAlgorithm(pkcs8);
+    return (await digest(chain[0]!)) === `sha256:${expected}`;
+  } catch {
+    return false;
+  }
+}
+
 /** Decrypts the profile's stored credentials and imports their private key as non-extractable. */
 export async function loadRemoteSigningKey(
   env: SigningEnv,
@@ -191,6 +205,11 @@ export async function loadRemoteSigningKey(
       const source = credentialsFor(profile.platform, await row.credentials());
       if (!source) return null;
       const { pkcs8, chain } = parsePkcs12(source.p12, source.passwords, source.alias);
+      if (
+        profile.platform === "android" &&
+        (await digest(chain[0]!)) !== `sha256:${profile.policy.project.android?.certificate_sha256}`
+      )
+        return null;
       const algorithm = keyAlgorithm(pkcs8);
       const keys = await importKeys(pkcs8, algorithm);
       return { key: keys["SHA-256"], keys, chain, keyType: algorithm.keyType };

@@ -368,6 +368,7 @@ export const androidManifestSchema = z
     request_id: z.uuid(),
     generation: z.number().int().positive(),
     stage: androidStage,
+    input_kind: z.literal("apk").optional(),
     project_id: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
     input_digest: archiveDigest,
     recipe_sha: commitSha,

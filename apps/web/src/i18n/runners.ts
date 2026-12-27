@@ -286,7 +286,7 @@ export const runnerMessages = {
     signingAppleKind_connect: "App Store Connect",
     signingCredentialsTitle: "签名凭据",
     signingCredentialsDescription:
-      "整个 Runner 仓库共用一组加密保存的签名凭据。上传包含对应字段的 JSON 文件即可替换。",
+      "凭据加密保存。请将 JSON 上传至对应行，使用专属密钥的 Android 配置会单独列出。",
     signingCredentialKind_windows: "Windows（Azure）",
     signingCredentialKind_android: "Android 密钥库",
     signingAppleUpload: "上传",
@@ -310,6 +310,24 @@ export const runnerMessages = {
     signingErrorNotCurrent: "该申请已不是当前版本，请刷新后重试。",
     signingErrorTeamCredentialsMissing:
       "请先在签名凭据中配置 apple-development 与 apple-connect 凭据。",
+    signingUploadTitle: "签名 IPA 或 APK",
+    signingApkTitle: "签名 APK",
+    signingApkDescription: "选择已批准的 Android 配置，上传未签名的 APK。",
+    signingApkNoProfiles: "没有可用的 Android 签名配置。请先批准并启用配置。",
+    signingApkProfile: "签名配置",
+    signingApkChooseProfile: "选择配置",
+    signingApkPackage: "包名",
+    signingApkCertificate: "证书 SHA-256",
+    signingApkVersion: "应用版本",
+    signingApkFile: "未签名 APK",
+    signingApkNotApk: "请选择 .apk 文件。",
+    signingApkInvalid: "请选择配置并输入有效版本，例如 1.0.0。",
+    signingApkQueued: "上传完成，签名任务已提交。",
+    signingApkHistory: "查看签名历史",
+    signingAndroidProfileCredential: "配置专属：{profile}",
+    signingAndroidGlobalCredential: "账户全局 Android 凭据",
+    signingAndroidGlobalReplaceConfirm:
+      "替换全局 Android 凭据会影响使用账户凭据的所有 Android 配置。确定替换？",
     signingIpaTitle: "签名 IPA",
     signingIpaDescription:
       "上传 .ipa 即可。GitEdge 使用 Apple 团队的开发证书重新签名，应用及其扩展的描述文件通过 App Store Connect 自动创建。",
@@ -628,7 +646,7 @@ export const runnerMessages = {
     signingAppleKind_connect: "App Store Connect",
     signingCredentialsTitle: "Signing credentials",
     signingCredentialsDescription:
-      "One encrypted set of signing credentials is shared by the whole Runner repository. Upload a JSON file with the matching fields to replace it.",
+      "Credentials are stored encrypted. Upload the JSON file to the matching row. Android profiles with a dedicated key have their own row.",
     signingCredentialKind_windows: "Windows (Azure)",
     signingCredentialKind_android: "Android keystore",
     signingAppleUpload: "Upload",
@@ -656,6 +674,25 @@ export const runnerMessages = {
     signingErrorNotCurrent: "This application is no longer current. Refresh and try again.",
     signingErrorTeamCredentialsMissing:
       "Configure the apple-development and apple-connect credentials in Signing credentials first.",
+    signingUploadTitle: "Sign an IPA or APK",
+    signingApkTitle: "Sign an APK",
+    signingApkDescription: "Choose an approved Android profile and upload an unsigned APK.",
+    signingApkNoProfiles:
+      "No Android signing profiles are available. Approve and enable a profile first.",
+    signingApkProfile: "Signing profile",
+    signingApkChooseProfile: "Choose a profile",
+    signingApkPackage: "Package name",
+    signingApkCertificate: "Certificate SHA-256",
+    signingApkVersion: "App version",
+    signingApkFile: "Unsigned APK",
+    signingApkNotApk: "Choose an .apk file.",
+    signingApkInvalid: "Choose a profile and enter a valid version, such as 1.0.0.",
+    signingApkQueued: "Upload complete. The signing request was submitted.",
+    signingApkHistory: "View signing history",
+    signingAndroidProfileCredential: "Profile: {profile}",
+    signingAndroidGlobalCredential: "Account-wide Android credential",
+    signingAndroidGlobalReplaceConfirm:
+      "Replacing the account-wide Android credential affects every Android profile that uses it. Replace it?",
     signingIpaTitle: "Sign an IPA",
     signingIpaDescription:
       "Upload an .ipa. GitEdge re-signs it with the Apple team's development certificate; profiles for the app and its extensions are created automatically through App Store Connect.",

@@ -41,12 +41,24 @@ async function load(): Promise<void> {
   }
 }
 
-async function install(kind: SigningCredentialKind, event: Event): Promise<void> {
+type CredentialItem = SigningCredentialsStatus["credentials"][number];
+const itemKey = (item: CredentialItem) => `${item.kind}:${item.profile?.revision ?? "account"}`;
+const profileScope = (item: CredentialItem) =>
+  item.profile ? { profile: item.profile.name, revision: item.profile.revision } : undefined;
+
+async function install(item: CredentialItem, event: Event): Promise<void> {
   const input = event.currentTarget;
   if (!(input instanceof HTMLInputElement)) return;
   const file = input.files?.[0];
   input.value = "";
   if (!file) return;
+  if (
+    item.kind === "android" &&
+    !item.profile &&
+    item.configured &&
+    !window.confirm(t("signingAndroidGlobalReplaceConfirm"))
+  )
+    return;
   let credentials: Record<string, unknown>;
   try {
     credentials = await readCredentialFile(file);
@@ -55,16 +67,25 @@ async function install(kind: SigningCredentialKind, event: Event): Promise<void>
     return;
   }
   formError.value = "";
-  await run(kind, async () => {
-    status.value = await api.installSigningCredential(props.repositoryId, kind, credentials);
+  await run(itemKey(item), async () => {
+    status.value = await api.installSigningCredential(
+      props.repositoryId,
+      item.kind,
+      credentials,
+      profileScope(item)
+    );
   });
 }
 
-function remove(kind: SigningCredentialKind): Promise<void> {
+function remove(item: CredentialItem): Promise<void> {
   if (busy.value || !window.confirm(t("runnerSigningCredentialsRemoveConfirm")))
     return Promise.resolve();
-  return run(kind, async () => {
-    status.value = await api.removeSigningCredential(props.repositoryId, kind);
+  return run(itemKey(item), async () => {
+    status.value = await api.removeSigningCredential(
+      props.repositoryId,
+      item.kind,
+      profileScope(item)
+    );
   });
 }
 
@@ -86,9 +107,16 @@ onUnmounted(() => controller?.abort());
     }}</NoticeBar>
     <ReauthPrompt v-if="reauth.pending.value" @confirmed="reauth.confirmed" />
     <ul v-if="status" class="credentials-list" :aria-label="t('signingCredentialsTitle')">
-      <li v-for="item in status.credentials" :key="item.kind">
+      <li v-for="item in status.credentials" :key="itemKey(item)">
         <div>
           <strong>{{ t(KIND_KEYS[item.kind]) }}</strong>
+          <span v-if="item.profile" class="row-meta"
+            >{{ t("signingAndroidProfileCredential", { profile: item.profile.name }) }} ·
+            {{ item.profile.packageName }} · <code>{{ item.profile.certificateSha256 }}</code></span
+          >
+          <span v-else-if="item.kind === 'android'" class="row-meta">{{
+            t("signingAndroidGlobalCredential")
+          }}</span>
           <span class="row-meta">
             {{
               item.configured
@@ -104,9 +132,9 @@ onUnmounted(() => controller?.abort());
               class="visually-hidden"
               type="file"
               accept="application/json,.json"
-              :aria-label="`${t('signingAppleUpload')} ${t(KIND_KEYS[item.kind])}`"
+              :aria-label="`${t('signingAppleUpload')} ${item.profile ? t('signingAndroidProfileCredential', { profile: item.profile.name }) : t(KIND_KEYS[item.kind])}`"
               :disabled="busy !== null"
-              @change="install(item.kind, $event)"
+              @change="install(item, $event)"
             />
           </label>
           <FluentButton
@@ -114,9 +142,10 @@ onUnmounted(() => controller?.abort());
             type="button"
             tone="danger"
             size="small"
-            :busy="busy === item.kind"
+            :aria-label="`${t('signingAppleRemove')} ${item.profile ? t('signingAndroidProfileCredential', { profile: item.profile.name }) : t(KIND_KEYS[item.kind])}`"
+            :busy="busy === itemKey(item)"
             :disabled="busy !== null"
-            @click="remove(item.kind)"
+            @click="remove(item)"
             >{{ t("signingAppleRemove") }}</FluentButton
           >
         </div>

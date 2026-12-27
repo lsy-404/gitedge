@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { FluentButton } from "@platform-kit/fluent/vue";
@@ -34,6 +34,21 @@ const route = useRoute();
 const router = useRouter();
 const tablist = ref<HTMLElement>();
 const uploadOpen = ref<boolean>();
+const signingHistory = ref<{ refresh: () => Promise<void> } | null>(null);
+
+async function openApkUpload(): Promise<void> {
+  uploadOpen.value = true;
+  await nextTick();
+  (
+    document.getElementById("runner-apk-upload") ?? document.getElementById("runner-upload")
+  )?.scrollIntoView({ block: "start" });
+}
+
+function showSigningHistory(): void {
+  uploadOpen.value = false;
+  if (activeTab.value === "signing") void signingHistory.value?.refresh();
+  else void router.replace({ query: { section: "code-signing" } });
+}
 const overview = ref<RunnerOverview | null>(null);
 const loading = ref(true);
 const loadError = ref("");
@@ -152,7 +167,7 @@ watch(
           @click="uploadOpen = !uploadOpen"
         >
           <AppIcon :name="uploadOpen ? 'close' : 'upload'" />
-          {{ uploadOpen ? t("close") : t("signingIpaTitle") }}
+          {{ uploadOpen ? t("close") : t("signingUploadTitle") }}
         </FluentButton>
       </div>
     </header>
@@ -194,8 +209,13 @@ watch(
         v-show="activeTab === 'services' || uploadOpen"
         :manage="activeTab === 'services'"
         :upload="!!uploadOpen"
+        @history="showSigningHistory"
       />
-      <AccountCodeSigning v-if="activeTab === 'signing'" />
+      <AccountCodeSigning
+        v-if="activeTab === 'signing'"
+        ref="signingHistory"
+        @upload="openApkUpload"
+      />
       <template v-else-if="needsOverview">
         <NoticeBar v-if="loadError && overview" intent="error">{{ loadError }}</NoticeBar>
         <div v-if="!overview" class="box">

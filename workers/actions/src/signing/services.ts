@@ -51,7 +51,12 @@ import {
   bytesToBase64,
   bytesToBase64Url,
 } from "../../../../src/worker/common/encoding";
-import { chainToBase64, loadRemoteSigningKey, pkcs12LeafCertificate } from "./remote-keys";
+import {
+  chainToBase64,
+  loadRemoteSigningKey,
+  matchesAndroidCertificate,
+  pkcs12LeafCertificate,
+} from "./remote-keys";
 import { provisionIosDevelopmentProfiles } from "./apple-connect";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 
@@ -355,7 +360,13 @@ async function verifySourceCurrent(
   input: SigningSubmission,
   profile: SigningProfile
 ): Promise<boolean> {
-  if (profile.policy.upload) return input.sourceRepositoryId === SIGNING_UPLOAD_SOURCE;
+  if (input.sourceRepositoryId === SIGNING_UPLOAD_SOURCE)
+    return (
+      (profile.platform === "android" || !!profile.policy.upload) &&
+      input.sourceRunId === SIGNING_UPLOAD_SOURCE &&
+      input.sourceCommitOid === input.sourceDigest.slice(7, 47)
+    );
+  if (profile.policy.upload) return false;
   const token = await storedSourceCredential(env, ownerId, repositoryId);
   const repo = profile.policy.sourceRepositories.find(
     (item) => item.id === input.sourceRepositoryId
@@ -456,6 +467,49 @@ export const credentialSchemas = {
 export const credentialAad = (ownerId: string, repositoryId: string, kind: SigningCredentialKind) =>
   `${ownerId}:${repositoryId}:credential:${kind}`;
 
+const androidProfileAad = (ownerId: string, repositoryId: string, revision: string) =>
+  `${credentialAad(ownerId, repositoryId, "android")}:profile:${revision}`;
+
+export async function setAndroidProfileCredential(
+  env: SigningEnv,
+  ownerId: string,
+  repositoryId: string,
+  profile: SigningProfile,
+  value: unknown
+): Promise<boolean> {
+  const recipe = profile.policy.project.android;
+  if (profile.platform !== "android" || recipe?.credential_scope !== "profile") return false;
+  const safe = androidCredentialsSchema.parse(value);
+  if (!(await matchesAndroidCertificate(safe, recipe.certificate_sha256))) return false;
+  const envelope = await sealEnvelope(
+    env,
+    safe,
+    androidProfileAad(ownerId, repositoryId, profile.revision)
+  );
+  const result = await env.DB.prepare(
+    `INSERT INTO actions_signing_credentials(owner_id,repository_id,profile_revision,platform,ciphertext,updated_at)
+     SELECT owner_id,repository_id,revision,'android',?,? FROM actions_signing_profiles
+     WHERE owner_id=? AND repository_id=? AND name=? AND revision=? AND revoked_at IS NULL
+     ON CONFLICT(owner_id,repository_id,profile_revision,platform) DO UPDATE SET ciphertext=excluded.ciphertext,updated_at=excluded.updated_at`
+  )
+    .bind(envelope, Date.now(), ownerId, repositoryId, profile.name, profile.revision)
+    .run();
+  return result.meta.changes === 1;
+}
+
+export async function removeAndroidProfileCredential(
+  env: SigningEnv,
+  ownerId: string,
+  repositoryId: string,
+  revision: string
+): Promise<void> {
+  await env.DB.prepare(
+    `DELETE FROM actions_signing_credentials WHERE owner_id=? AND repository_id=? AND profile_revision=? AND platform='android'`
+  )
+    .bind(ownerId, repositoryId, revision)
+    .run();
+}
+
 export async function signingCredentialsStatus(
   env: SigningEnv,
   ownerId: string,
@@ -467,12 +521,45 @@ export async function signingCredentialsStatus(
     .bind(ownerId, repositoryId)
     .all<{ kind: string; updated_at: number }>();
   const updated = new Map((rows.results ?? []).map((row) => [row.kind, row.updated_at]));
+  const scoped = await env.DB.prepare(
+    `SELECT p.name,p.revision,
+        json_extract(p.profile_json,'$.policy.project.android.package_name') AS package_name,
+        json_extract(p.profile_json,'$.policy.project.android.certificate_sha256') AS certificate_sha256,
+        c.updated_at
+     FROM actions_signing_profiles p LEFT JOIN actions_signing_credentials c
+       ON c.owner_id=p.owner_id AND c.repository_id=p.repository_id AND c.profile_revision=p.revision AND c.platform='android'
+     WHERE p.owner_id=? AND p.repository_id=? AND p.revoked_at IS NULL
+       AND json_extract(p.profile_json,'$.enabled')=1
+       AND json_extract(p.profile_json,'$.policy.project.android.credential_scope')='profile'
+     ORDER BY p.name`
+  )
+    .bind(ownerId, repositoryId)
+    .all<{
+      name: string;
+      revision: string;
+      package_name: string;
+      certificate_sha256: string;
+      updated_at: number | null;
+    }>();
   return SigningCredentialsStatusSchema.parse({
-    credentials: SIGNING_CREDENTIAL_KINDS.map((kind) => ({
-      kind,
-      configured: updated.has(kind),
-      updatedAt: updated.get(kind) ?? null,
-    })),
+    credentials: [
+      ...SIGNING_CREDENTIAL_KINDS.map((kind) => ({
+        kind,
+        configured: updated.has(kind),
+        updatedAt: updated.get(kind) ?? null,
+      })),
+      ...scoped.results.map((row) => ({
+        kind: "android",
+        profile: {
+          name: row.name,
+          revision: row.revision,
+          packageName: row.package_name,
+          certificateSha256: row.certificate_sha256,
+        },
+        configured: row.updated_at !== null,
+        updatedAt: row.updated_at,
+      })),
+    ],
   });
 }
 
@@ -695,6 +782,7 @@ export function signingProfileMetadata(profile: SigningProfile, approvedAt: numb
     enabled,
     approvedAt,
     testFlight: !!testFlightBundle(profile),
+    ...(profile.policy.project.android && { android: profile.policy.project.android }),
   });
 }
 
@@ -1141,13 +1229,35 @@ const PLATFORM_CREDENTIAL_KINDS = {
   android: ["android"],
 } as const satisfies Record<SigningPlatform, readonly SigningCredentialKind[]>;
 
-/** Resolves a profile's credentials from the account's global credentials; Apple ones serve only the saved team. */
+/** Profile-scoped Android keys are bound to one immutable approval. */
 export async function storedCredentialRow(
   env: SigningEnv,
   ownerId: string,
   repositoryId: string,
   profile: SigningProfile
 ): Promise<StoredCredentialRow | null> {
+  if (
+    profile.platform === "android" &&
+    profile.policy.project.android?.credential_scope === "profile"
+  ) {
+    const row = await env.DB.prepare(
+      `SELECT ciphertext,updated_at FROM actions_signing_credentials WHERE owner_id=? AND repository_id=? AND profile_revision=? AND platform='android'`
+    )
+      .bind(ownerId, repositoryId, profile.revision)
+      .first<{ ciphertext: string; updated_at: number }>();
+    if (!row) return null;
+    return {
+      version: `android-profile@${row.updated_at}`,
+      credentials: async () =>
+        androidCredentialsSchema.parse(
+          await openEnvelope(
+            env,
+            row.ciphertext,
+            androidProfileAad(ownerId, repositoryId, profile.revision)
+          )
+        ),
+    };
+  }
   if (profile.platform === "ios" || profile.platform === "macos") {
     const settings = await appleTeamSettings(env, ownerId, repositoryId);
     if (!settings || settings.teamId !== profile.policy.teamId) return null;

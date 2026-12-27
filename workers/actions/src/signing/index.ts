@@ -13,6 +13,7 @@ import {
   SigningTrustedSourceRemoveSchema,
   SigningRetryInputSchema,
   SigningIpaUploadInputSchema,
+  SigningApkUploadInputSchema,
   SIGNING_UPLOAD_SOURCE,
   type SigningProfile,
   type SigningSubmission,
@@ -61,6 +62,10 @@ import {
 import {
   IosProvisionError,
   installSigningCredential,
+  setAndroidProfileCredential,
+  removeAndroidProfileCredential,
+  readProfile,
+  storedCredentialRow,
   installSigningSourceCredential,
   listApprovedProfiles,
   signingProfileMetadata,
@@ -850,7 +855,7 @@ export async function handleSigningRoute(
         "Signing profile operation is not supported."
       );
     }
-    if (path[1] === "ipa" && path.length === 2) {
+    if ((path[1] === "ipa" || path[1] === "apk") && path.length === 2) {
       if (request.method !== "POST")
         return errorResponse(405, "method_not_allowed", "Signing operation is not supported.");
       const authenticationError = recentHumanError(user);
@@ -860,16 +865,45 @@ export async function handleSigningRoute(
         ? await ownedRunnerRepository(env, user.id, repositoryId)
         : null;
       if (!repository) return errorResponse(404, "not_found", "Runner repository was not found.");
-      const input = SigningIpaUploadInputSchema.parse(await readJsonLimited(request, 4096));
+      const body = await readJsonLimited(request, 4096);
+      const input =
+        path[1] === "apk"
+          ? SigningApkUploadInputSchema.parse(body)
+          : SigningIpaUploadInputSchema.parse(body);
       let profile: SigningProfile;
-      try {
+      if ("profile" in input) {
+        const approved = await executionHooks.loadApprovedProfile(
+          user,
+          repository.id,
+          input.profile
+        );
+        if (
+          !approved?.enabled ||
+          approved.platform !== "android" ||
+          approved.revision !== input.revision
+        )
+          return errorResponse(
+            409,
+            "signing_profile_unavailable",
+            "Select an approved Android profile."
+          );
+        if (input.sourceSize > approved.policy.project.max_artifact_bytes)
+          return errorResponse(
+            413,
+            "signing_source_too_large",
+            "The APK exceeds the approved profile limit."
+          );
+        if (!(await storedCredentialRow(env, user.id, repository.id, approved)))
+          return errorResponse(
+            409,
+            "signing_credentials_unavailable",
+            "Install the Android signing credential first."
+          );
+        profile = approved;
+      } else {
         profile = await approveUploadProfile(env, user, repository.id, input.bundleId ?? null);
-      } catch (error) {
-        if (error instanceof ApplicationError)
-          return errorResponse(error.status, error.code, error.detail);
-        throw error;
       }
-      logger.info("signing:ipa-upload-accepted", { profile: profile.name });
+      logger.info("signing:upload-accepted", { profile: profile.name, platform: profile.platform });
       return await acceptSigningSource(
         env,
         user,
@@ -877,16 +911,16 @@ export async function handleSigningRoute(
         profile,
         {
           profile: profile.name,
-          platform: "ios",
+          platform: profile.platform,
           sourceRepositoryId: SIGNING_UPLOAD_SOURCE,
-          // An upload has no commit; the IPA digest stands in for the source revision.
+          // The file digest identifies uploads that have no source commit.
           sourceCommitOid: input.sourceDigest.slice(7, 47),
           sourceRunId: SIGNING_UPLOAD_SOURCE,
           sourceDigest: input.sourceDigest,
           sourceSize: input.sourceSize,
-          version: "0.0.0",
+          version: "version" in input ? input.version : "0.0.0",
         },
-        `ipa-${crypto.randomUUID()}`,
+        `${path[1]}-${crypto.randomUUID()}`,
         executionHooks
       );
     }
@@ -1284,18 +1318,54 @@ async function handleApplicationRoute(
   }
 
   if (path[1] === "credentials" && path.length === 2) {
-    if (method === "POST") {
+    if (method === "POST" || method === "DELETE") {
+      const credentials =
+        method === "POST" ? z.record(z.string(), z.unknown()) : z.never().optional();
       const body = z
-        .object({ kind: SigningCredentialKindSchema, credentials: z.unknown() })
-        .strict()
-        .parse(await readJsonLimited(request, 1_048_576));
-      await installSigningCredential(env, user.id, repository.id, body.kind, body.credentials);
-    } else if (method === "DELETE") {
-      const body = z
-        .object({ kind: SigningCredentialKindSchema })
-        .strict()
-        .parse(await readJsonLimited(request, 4096));
-      await removeSigningCredential(env, user.id, repository.id, body.kind);
+        .union([
+          z.strictObject({ kind: SigningCredentialKindSchema, credentials }),
+          z.strictObject({
+            kind: z.literal("android"),
+            profile: SigningProfileSchema.shape.name,
+            revision: SigningProfileSchema.shape.revision,
+            credentials,
+          }),
+        ])
+        .parse(await readJsonLimited(request, method === "POST" ? 1_048_576 : 4096));
+      if ("profile" in body) {
+        const profile = await readProfile(env, user.id, repository.id, body.profile);
+        if (
+          !profile ||
+          profile.revision !== body.revision ||
+          profile.policy.project.android?.credential_scope !== "profile"
+        )
+          return errorResponse(
+            409,
+            "signing_profile_unavailable",
+            "The approved Android profile changed."
+          );
+        if (method === "DELETE") {
+          await removeAndroidProfileCredential(env, user.id, repository.id, profile.revision);
+        } else if (
+          !(await setAndroidProfileCredential(
+            env,
+            user.id,
+            repository.id,
+            profile,
+            body.credentials
+          ))
+        ) {
+          return errorResponse(
+            400,
+            "signing_credentials_invalid",
+            "The Android keystore must match the approved certificate."
+          );
+        }
+      } else if (method === "POST") {
+        await installSigningCredential(env, user.id, repository.id, body.kind, body.credentials);
+      } else {
+        await removeSigningCredential(env, user.id, repository.id, body.kind);
+      }
     } else if (!read) return unsupported();
     return dataResponse(await signingCredentialsStatus(env, user.id, repository.id));
   }

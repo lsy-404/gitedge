@@ -11,6 +11,7 @@ import {
   type SigningMachineContext,
   type SigningPlatform,
   SIGNING_RETENTION_MS,
+  SIGNING_UPLOAD_SOURCE,
 } from "../../../../packages/contracts/src/signing";
 import {
   manifestSchema,
@@ -662,6 +663,7 @@ export class SigningCoordinator extends DurableObject<SigningEnv> {
           request_id: id,
           generation: row.generation,
           stage: "android_sign",
+          ...(submission.sourceRepositoryId === SIGNING_UPLOAD_SOURCE && { input_kind: "apk" }),
           project_id: project.id,
           input_digest: inputDigest,
           recipe_sha: profile.workflowOid,

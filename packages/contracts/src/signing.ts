@@ -228,6 +228,7 @@ const SigningAndroidRecipeSchema = z
       .max(255)
       .regex(/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/),
     certificate_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    credential_scope: z.enum(["account", "profile"]).optional(),
   })
   .strict();
 
@@ -329,6 +330,7 @@ export const SigningProfileMetadataSchema = z
     workflowPath: z.string().regex(/^\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/),
     enabled: z.boolean(),
     testFlight: z.boolean(),
+    android: SigningAndroidRecipeSchema.optional(),
     approvedAt: z.number().int().positive(),
   })
   .strict();
@@ -425,6 +427,16 @@ export const SigningIpaUploadInputSchema = z
   })
   .strict();
 export type SigningIpaUploadInput = z.infer<typeof SigningIpaUploadInputSchema>;
+
+export const SigningApkUploadInputSchema = SigningSubmissionSchema.pick({
+  profile: true,
+  sourceDigest: true,
+  version: true,
+}).extend({
+  revision: SigningProfileSchema.shape.revision,
+  sourceSize: SigningIpaUploadInputSchema.shape.sourceSize,
+});
+export type SigningApkUploadInput = z.infer<typeof SigningApkUploadInputSchema>;
 
 export const SigningSourceUploadSchema = z
   .object({
@@ -558,12 +570,21 @@ export const SigningCredentialsStatusSchema = z
         z
           .object({
             kind: SigningCredentialKindSchema,
+            profile: z
+              .object({
+                name: SigningProfileSchema.shape.name,
+                revision: SigningProfileSchema.shape.revision,
+                packageName: SigningAndroidRecipeSchema.shape.package_name,
+                certificateSha256: SigningAndroidRecipeSchema.shape.certificate_sha256,
+              })
+              .strict()
+              .optional(),
             configured: z.boolean(),
             updatedAt: z.number().int().positive().nullable(),
           })
           .strict()
       )
-      .length(SIGNING_CREDENTIAL_KINDS.length),
+      .min(SIGNING_CREDENTIAL_KINDS.length),
   })
   .strict();
 export type SigningCredentialsStatus = z.infer<typeof SigningCredentialsStatusSchema>;
