@@ -58,6 +58,7 @@ Before=gitedge-runner-broker.service
 [Service]
 Type=notify
 NotifyAccess=all
+KillMode=mixed
 ExecStart=$installed run $broker
 Restart=no
 
@@ -76,6 +77,7 @@ have_tap1=0
 have_tap2=0
 proxy_pid=
 cleanup() {
+  trap '' TERM INT
   [[ -z $proxy_pid ]] || { kill "$proxy_pid" 2>/dev/null || true; wait "$proxy_pid" 2>/dev/null || true; }
   (( have_tap2 == 0 )) || ip link del gemac2
   (( have_tap1 == 0 )) || ip link del gemac1
