@@ -1,6 +1,6 @@
 # Browser extension signing
 
-In the signing center, open **Sign a file → Browser extension**. Select an extension ZIP and an existing unencrypted RSA PKCS8 PEM private key to create a CRX3 package locally. The browser reads the files, signs and verifies the package with Web Crypto, and offers the CRX, public key and derived CRX key ID for download. The key ID can differ from a store item ID. GitEdge does not upload or persist the inputs. Keep a secure backup of the key for future updates.
+In the signing center, open **Sign a file → Browser extension**. Select an extension ZIP and an RSA PKCS8 PEM private key. For a password-protected key (PBES2, PBKDF2 and AES-CBC), enter the password when the field appears. The key can stay encrypted on disk. The browser signs and verifies the package with Web Crypto, then offers the CRX, public key and derived CRX key ID for download. The key ID can differ from a store item ID. GitEdge does not upload or persist the inputs. Keep a secure backup of the key for future updates.
 
 The ZIP must contain a Manifest V3 `manifest.json` at its root. ZIPs are limited to 32 MiB, 4,096 entries and 128 MiB of uncompressed content. The manifest is limited to 1 MiB. Encrypted, ZIP64, unsafe-path, overlapping and corrupt archives are rejected.
 

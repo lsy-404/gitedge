@@ -9,12 +9,13 @@ const messages = {
   en: {
     title: "Sign a browser extension",
     intro:
-      "Sign a ZIP locally in this browser using an existing RSA PKCS8 PEM key. The key and package are not uploaded or saved by GitEdge.",
+      "Sign a ZIP in this browser with an RSA PKCS8 PEM key. GitEdge never uploads or stores the key, password or ZIP.",
     zip: "Extension ZIP",
     key: "Private key (PKCS8 PEM)",
+    password: "Private key password",
     sign: "Sign and verify",
     busy: "Signing…",
-    invalid: "The ZIP, manifest or private key is invalid, unsupported or exceeds the size limits.",
+    invalid: "Check the ZIP, manifest, private key, password and file size limits.",
     limits:
       "Choose a ZIP up to 32 MiB (128 MiB unpacked) with a Manifest V3 manifest.json at its root.",
     usage:
@@ -27,12 +28,13 @@ const messages = {
   },
   zh: {
     title: "签名浏览器扩展",
-    intro: "使用已有 RSA PKCS8 PEM 私钥在本浏览器签名 ZIP。GitEdge 不上传或保存私钥和压缩包。",
+    intro: "使用 RSA PKCS8 PEM 私钥在浏览器内签名。GitEdge 不上传或保存私钥、密码和压缩包。",
     zip: "扩展 ZIP",
     key: "私钥（PKCS8 PEM）",
+    password: "私钥密码",
     sign: "签名并验证",
     busy: "签名中…",
-    invalid: "ZIP、清单或私钥无效、不受支持或超过大小限制。",
+    invalid: "请检查 ZIP、清单、私钥、密码和文件大小。",
     limits: "ZIP 上限 32 MiB，解压总量上限 128 MiB。根目录须包含 Manifest V3 的 manifest.json。",
     usage:
       "Edge 扩展商店和普通 Chrome 网上应用店提交使用原始 ZIP。CRX 可用于 Chrome Verified CRX Uploads 或兼容的企业自托管分发。安装受浏览器策略限制。CRX 密钥 ID 可以与商店项目 ID 不同。",
@@ -51,6 +53,8 @@ const text = computed(() =>
 const zip = ref<File | null>(null);
 const key = ref<File | null>(null);
 const keyInput = useTemplateRef<HTMLInputElement>("privateKeyInput");
+const passwordInput = useTemplateRef<HTMLInputElement>("passwordInput");
+const encrypted = ref(false);
 const result = ref<{ id: string; version: string; crxUrl: string; keyUrl: string } | null>(null);
 const busy = ref(false);
 const error = ref(false);
@@ -61,16 +65,37 @@ function clearResult() {
     result.value = null;
   }
 }
-function select(kind: "zip" | "key", event: Event) {
+async function select(kind: "zip" | "key", event: Event) {
   const input = event.target;
   if (!(input instanceof HTMLInputElement)) return;
-  if (kind === "zip") zip.value = input.files?.[0] ?? null;
-  else key.value = input.files?.[0] ?? null;
   clearResult();
   error.value = false;
+  const file = input.files?.[0] ?? null;
+  if (kind === "zip") {
+    zip.value = file;
+    return;
+  }
+  key.value = null;
+  encrypted.value = false;
+  if (passwordInput.value) passwordInput.value.value = "";
+  if (!file) return;
+  try {
+    if (file.size > 32768) throw new Error("size");
+    const pem = await file.text();
+    if (!props.active || input.files?.[0] !== file) return;
+    encrypted.value = /^\s*-----BEGIN ENCRYPTED PRIVATE KEY-----/.test(pem);
+    key.value = file;
+  } catch {
+    if (input.files?.[0] === file) {
+      clearKey();
+      error.value = true;
+    }
+  }
 }
 function clearKey() {
   key.value = null;
+  encrypted.value = false;
+  if (passwordInput.value) passwordInput.value.value = "";
   if (keyInput.value) keyInput.value.value = "";
 }
 async function sign() {
@@ -79,10 +104,10 @@ async function sign() {
   error.value = false;
   clearResult();
   try {
-    if (zip.value.size > 32 * 1024 * 1024 || key.value.size > 32768) throw new Error("size");
+    if (zip.value.size > 32 * 1024 * 1024) throw new Error("size");
     const [archive, pem] = await Promise.all([zip.value.arrayBuffer(), key.value.text()]);
     if (!key.value) return;
-    const output = await signExtension(new Uint8Array(archive), pem);
+    const output = await signExtension(new Uint8Array(archive), pem, passwordInput.value?.value);
     if (!key.value) return;
     result.value = {
       id: output.id,
@@ -136,6 +161,10 @@ onUnmounted(() => {
           :disabled="busy"
           required
           @change="select('key', $event)"
+      /></label>
+      <label v-if="encrypted"
+        >{{ text.password }}
+        <input ref="passwordInput" type="password" autocomplete="off" :disabled="busy"
       /></label>
       <FluentButton type="submit" :busy="busy" :disabled="busy || !zip || !key">{{
         busy ? text.busy : text.sign

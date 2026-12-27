@@ -189,27 +189,39 @@ export function inspectExtensionZip(data: Uint8Array): {
   return { name: value.name, version: value.version };
 }
 
-function decodePem(pem: string): Uint8Array<ArrayBuffer> {
+async function decodePem(pem: string, password: string) {
+  if (pem.length > 32768) throw new Error("key_invalid");
   const match =
-    /^\s*-----BEGIN PRIVATE KEY-----\s+([A-Za-z0-9+/=\s]+)-----END PRIVATE KEY-----\s*$/.exec(pem);
-  if (!match || pem.length > 32768) throw new Error("key_invalid");
-  const binary = atob(match[1]!.replace(/\s/g, ""));
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    /^\s*-----BEGIN (ENCRYPTED )?PRIVATE KEY-----\s+([A-Za-z0-9+/=\s]+)-----END \1PRIVATE KEY-----\s*$/.exec(
+      pem
+    );
+  if (!match) throw new Error("key_invalid");
+  const binary = atob(match[2]!.replace(/\s/g, ""));
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  if (!match[1]) return bytes;
+  const { decryptPkcs8 } = await import("./encryptedPkcs8");
+  return decryptPkcs8(bytes, password);
 }
 function encodePem(bytes: Uint8Array): string {
   const base64 = btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
   return `-----BEGIN PUBLIC KEY-----\n${base64.match(/.{1,64}/g)!.join("\n")}\n-----END PUBLIC KEY-----\n`;
 }
 
-export async function signExtension(zip: Uint8Array<ArrayBuffer>, pem: string) {
+export async function signExtension(zip: Uint8Array<ArrayBuffer>, pem: string, password = "") {
   const manifest = inspectExtensionZip(zip);
-  const privateKey = await crypto.subtle.importKey(
-    "pkcs8",
-    decodePem(pem),
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    true,
-    ["sign"]
-  );
+  const der = await decodePem(pem, password);
+  let privateKey: CryptoKey;
+  try {
+    privateKey = await crypto.subtle.importKey(
+      "pkcs8",
+      der,
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      true,
+      ["sign"]
+    );
+  } finally {
+    der.fill(0);
+  }
   const jwk = await crypto.subtle.exportKey("jwk", privateKey);
   if (
     !jwk.n ||
