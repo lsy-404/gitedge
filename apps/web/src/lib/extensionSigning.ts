@@ -100,7 +100,8 @@ export function inspectExtensionZip(data: Uint8Array): {
       !nameLength ||
       next > end ||
       disk ||
-      (flags & ~0x808) !== 0 ||
+      // Info-ZIP also sets its compression-level bits on entries it decides to store.
+      (flags & ~0x80e) !== 0 ||
       ![0, 8].includes(method) ||
       size === 0xffffffff ||
       compressed === 0xffffffff ||
