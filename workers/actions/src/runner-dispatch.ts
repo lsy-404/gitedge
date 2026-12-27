@@ -183,6 +183,8 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
   private rerun = false;
   // Runners whose accepted offer is being committed; their reports must not move the claim snapshot.
   private readonly committing = new Set<string>();
+  // Serialize each socket's reports so a slow busy write cannot overwrite its later idle report.
+  private readonly reports = new WeakMap<WebSocket, Promise<void>>();
   private rotation = 0;
   private readonly polledAt = new Map<string, number>();
   // The kit digest is a deploy-time variable, so it is fixed for the life of this instance.
@@ -278,8 +280,13 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
     }
     if (!state.ready && frame.type !== "report")
       return this.violation(ws, "report-required", state.runnerId);
-    if (frame.type === "report") await this.handleReport(ws, state, frame);
-    else if (frame.type === "accept") await this.handleAccept(ws, state, frame.offerId);
+    if (frame.type === "report") {
+      const report = () => this.handleReport(ws, frame);
+      const previous = this.reports.get(ws);
+      const next = previous ? previous.then(report, report) : report();
+      this.reports.set(ws, next);
+      await next;
+    } else if (frame.type === "accept") await this.handleAccept(ws, state, frame.offerId);
     else await this.handleDecline(ws, state, frame.offerId, frame.reason);
   }
 
@@ -378,9 +385,10 @@ export class RunnerDispatch extends DurableObject<RunnerEnv> {
 
   private async handleReport(
     ws: WebSocket,
-    state: SocketState,
     frame: Extract<z.infer<typeof InboundFrameSchema>, { type: "report" }>
   ): Promise<void> {
+    const state = this.socketState(ws);
+    if (!state || ws.readyState !== WebSocket.OPEN) return;
     const now = Date.now();
     const runner = await this.loadRunner(state.runnerId);
     if (!runner) return this.dispatch();
