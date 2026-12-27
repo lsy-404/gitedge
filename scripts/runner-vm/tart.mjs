@@ -280,11 +280,12 @@ export async function recoverTartVm(config, context) {
   });
   if (!info) return;
   if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Unexpected Tart job storage.");
-  const { stdout } = await command(config, ["list", "--format", "json"], context.directory);
-  const entry = JSON.parse(stdout).find((vm) => vm.Name === name && vm.Source === "local");
-  if (!entry || typeof entry.Running !== "boolean")
-    throw new Error("Could not establish the Tart job VM state.");
-  if (entry.Running) await command(config, ["stop", name], context.directory);
+  try {
+    await command(config, ["stop", name], context.directory);
+  } catch (error) {
+    // Tart returns 2 for a stopped guest and locks it again before deletion.
+    if (error.code !== 2) throw error;
+  }
   await command(config, ["delete", name], context.directory);
 }
 
