@@ -124,7 +124,7 @@ watch(
 onUnmounted(() => controller?.abort());
 </script>
 <template>
-  <section class="box apk-card" :aria-label="t('signingApkTitle')">
+  <section class="apk-card" :aria-label="t('signingApkTitle')">
     <header>
       <h3>{{ t("signingApkTitle") }}</h3>
       <p>{{ t("signingApkDescription") }}</p>
@@ -212,7 +212,6 @@ onUnmounted(() => controller?.abort());
 .apk-card {
   display: grid;
   gap: var(--space-4);
-  padding: var(--space-4);
   min-width: 0;
 }
 .apk-card h3,

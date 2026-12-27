@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from "vue";
+import { computed, onUnmounted, ref, useTemplateRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { FluentButton } from "@platform-kit/fluent/vue";
 import { signExtension } from "../lib/extensionSigning";
@@ -43,12 +43,14 @@ const messages = {
     ready: "签名已在本地验证。",
   },
 };
+const props = defineProps<{ active: boolean }>();
 const { locale } = useI18n();
 const text = computed(() =>
   locale.value.toLowerCase().startsWith("zh") ? messages.zh : messages.en
 );
 const zip = ref<File | null>(null);
 const key = ref<File | null>(null);
+const keyInput = useTemplateRef<HTMLInputElement>("privateKeyInput");
 const result = ref<{ id: string; version: string; crxUrl: string; keyUrl: string } | null>(null);
 const busy = ref(false);
 const error = ref(false);
@@ -67,6 +69,10 @@ function select(kind: "zip" | "key", event: Event) {
   clearResult();
   error.value = false;
 }
+function clearKey() {
+  key.value = null;
+  if (keyInput.value) keyInput.value.value = "";
+}
 async function sign() {
   if (!zip.value || !key.value || busy.value) return;
   busy.value = true;
@@ -74,10 +80,10 @@ async function sign() {
   clearResult();
   try {
     if (zip.value.size > 32 * 1024 * 1024 || key.value.size > 32768) throw new Error("size");
-    const output = await signExtension(
-      new Uint8Array(await zip.value.arrayBuffer()),
-      await key.value.text()
-    );
+    const [archive, pem] = await Promise.all([zip.value.arrayBuffer(), key.value.text()]);
+    if (!key.value) return;
+    const output = await signExtension(new Uint8Array(archive), pem);
+    if (!key.value) return;
     result.value = {
       id: output.id,
       version: output.manifest.version,
@@ -89,17 +95,24 @@ async function sign() {
   } catch {
     error.value = true;
   } finally {
-    key.value = null;
-    const input = document.getElementById("extension-private-key");
-    if (input instanceof HTMLInputElement) input.value = "";
+    clearKey();
     busy.value = false;
   }
 }
-onUnmounted(clearResult);
+watch(
+  () => props.active,
+  (active) => {
+    if (!active) clearKey();
+  }
+);
+onUnmounted(() => {
+  clearKey();
+  clearResult();
+});
 </script>
 
 <template>
-  <section class="box extension-signing" :aria-label="text.title">
+  <section class="extension-signing" :aria-label="text.title">
     <h3>{{ text.title }}</h3>
     <p>{{ text.intro }}</p>
     <p class="row-meta">{{ text.limits }}</p>
@@ -117,7 +130,7 @@ onUnmounted(clearResult);
       <label
         >{{ text.key }}
         <input
-          id="extension-private-key"
+          ref="privateKeyInput"
           type="file"
           accept=".pem,application/x-pem-file,text/plain"
           :disabled="busy"
@@ -148,7 +161,6 @@ onUnmounted(clearResult);
 .extension-signing {
   display: grid;
   gap: var(--space-3);
-  padding: var(--space-4);
 }
 .extension-signing h3,
 .extension-signing p {

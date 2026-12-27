@@ -157,7 +157,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="box ipa-card" :aria-label="t('signingIpaTitle')">
+  <section class="ipa-card" :aria-label="t('signingIpaTitle')">
     <header>
       <h3>{{ t("signingIpaTitle") }}</h3>
       <p>{{ t("signingIpaDescription") }}</p>
@@ -209,7 +209,6 @@ onUnmounted(() => {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
-  padding: var(--space-4);
 }
 .ipa-card h3,
 .ipa-card p {

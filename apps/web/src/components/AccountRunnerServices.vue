@@ -14,6 +14,7 @@ import SigningCredentials from "./SigningCredentials.vue";
 import SigningAppleTeam from "./SigningAppleTeam.vue";
 import SigningIpaUpload from "./SigningIpaUpload.vue";
 import SigningApkUpload from "./SigningApkUpload.vue";
+import SigningExtension from "./SigningExtension.vue";
 import SigningApplications from "./SigningApplications.vue";
 import SigningTrustedSources from "./SigningTrustedSources.vue";
 
@@ -31,6 +32,12 @@ const groups = [
 const group = computed(
   () => groups.find((item) => item.key === route.query.group)?.key ?? "profiles"
 );
+const signingTypes = [
+  { key: "ipa", label: "signingFileType_ipa" },
+  { key: "apk", label: "signingFileType_apk" },
+  { key: "extension", label: "signingFileType_extension" },
+] as const;
+const signingType = ref<(typeof signingTypes)[number]["key"]>("ipa");
 const repository = ref<Repository | null>(null);
 const profileList = useTemplateRef("profileList");
 const profiles = ref<SigningProfileMetadata[]>([]);
@@ -93,8 +100,40 @@ onUnmounted(() => {
 
 <template>
   <div class="account-runner-cards">
+    <section v-show="upload" class="box signing-workbench" :aria-label="t('signingUploadTitle')">
+      <fieldset class="signing-types">
+        <legend>{{ t("signingFileType") }}</legend>
+        <label v-for="type in signingTypes" :key="type.key">
+          <input v-model="signingType" type="radio" name="signing-file-type" :value="type.key" />
+          {{ t(type.label) }}
+        </label>
+      </fieldset>
+      <SigningExtension
+        v-show="signingType === 'extension'"
+        :active="upload && signingType === 'extension'"
+      />
+      <template v-if="repository">
+        <SigningIpaUpload v-show="signingType === 'ipa'" :repository-id="repository.id" />
+        <SigningApkUpload
+          v-show="signingType === 'apk'"
+          :repository-id="repository.id"
+          :active="upload && signingType === 'apk'"
+          @history="emit('history')"
+        />
+      </template>
+      <div v-else v-show="signingType !== 'extension'">
+        <StatusState v-if="loading" :loading="true" />
+        <StatusState v-else-if="error" :error="error" @retry="load" />
+        <template v-else>
+          <p>{{ t("accountRunnerEmpty") }}</p>
+          <FluentButton type="button" :busy="creating" :disabled="creating" @click="create">
+            {{ t("accountRunnerCreate") }}
+          </FluentButton>
+        </template>
+      </div>
+    </section>
     <section
-      v-if="!repository"
+      v-if="manage && !repository && !upload"
       class="box account-runner-services"
       :aria-label="t('accountRunnerTitle')"
     >
@@ -108,76 +147,66 @@ onUnmounted(() => {
         </FluentButton>
       </template>
     </section>
-    <template v-else>
-      <SigningIpaUpload v-show="upload" :repository-id="repository.id" />
-      <SigningApkUpload
-        id="runner-apk-upload"
-        v-show="upload"
-        :repository-id="repository.id"
-        :active="upload"
-        @history="emit('history')"
-      />
-      <template v-if="manage">
-        <div
-          class="settings-actions service-groups"
-          role="group"
-          :aria-label="t('runnerTab_services')"
+    <template v-if="repository && manage">
+      <div
+        class="settings-actions service-groups"
+        role="group"
+        :aria-label="t('runnerTab_services')"
+      >
+        <FluentButton
+          v-for="item in groups"
+          :key="item.key"
+          type="button"
+          size="small"
+          toggle
+          :pressed="group === item.key"
+          @click="router.replace({ query: { ...route.query, group: item.key } })"
         >
-          <FluentButton
-            v-for="item in groups"
-            :key="item.key"
-            type="button"
-            size="small"
-            toggle
-            :pressed="group === item.key"
-            @click="router.replace({ query: { ...route.query, group: item.key } })"
-          >
-            {{ t(item.label) }}
-          </FluentButton>
-        </div>
-        <div v-show="group === 'profiles'" class="account-runner-cards">
-          <SigningApplications :repository-id="repository.id" @decided="profileList?.refresh()" />
-          <AccountRunnerSigningProfiles
-            ref="profileList"
-            :repository-id="repository.id"
-            @loaded="profiles = $event"
-          />
-        </div>
-        <SigningAppleTeam
-          v-if="group === 'apple'"
+          {{ t(item.label) }}
+        </FluentButton>
+      </div>
+      <div v-show="group === 'profiles'" class="account-runner-cards">
+        <SigningApplications :repository-id="repository.id" @decided="profileList?.refresh()" />
+        <AccountRunnerSigningProfiles
+          ref="profileList"
           :repository-id="repository.id"
-          :profiles="profiles"
+          @loaded="profiles = $event"
         />
-        <template v-if="group === 'credentials'">
-          <SigningCredentials :repository-id="repository.id" />
-          <SigningTrustedSources :repository-id="repository.id" />
-          <AccountRunnerAccess :repository-id="repository.id" />
-        </template>
-        <section
-          v-show="group === 'repository'"
-          class="box account-runner-services"
-          :aria-label="t('runnerServiceRepository')"
-        >
-          <h3><AppIcon name="lock" /> {{ repository.owner }}/{{ repository.name }}</h3>
-          <p>{{ t("accountRunnerDescription") }}</p>
-          <p class="row-meta">{{ t("accountRunnerPrivateLock") }}</p>
-          <nav class="settings-actions" :aria-label="t('accountRunnerLinks')">
-            <RouterLink class="btn btn-sm" :to="repositoryPath('code')">{{
-              t("accountRunnerOpenCode")
-            }}</RouterLink>
-            <RouterLink class="btn btn-sm" :to="repositoryPath('actions')">{{
-              t("accountRunnerOpenActions")
-            }}</RouterLink>
-            <RouterLink class="btn btn-sm" :to="workflowDirectoryPath()">{{
-              t("accountRunnerEditWorkflows")
-            }}</RouterLink>
-            <RouterLink class="btn btn-sm" :to="repositoryPath('settings')">{{
-              t("accountRunnerSettings")
-            }}</RouterLink>
-          </nav>
-          <p class="row-meta">{{ t("accountRunnerServiceScope") }}</p>
-        </section>
+      </div>
+      <SigningAppleTeam
+        v-if="group === 'apple'"
+        :repository-id="repository.id"
+        :profiles="profiles"
+      />
+      <template v-if="group === 'credentials'">
+        <SigningCredentials :repository-id="repository.id" />
+        <SigningTrustedSources :repository-id="repository.id" />
+        <AccountRunnerAccess :repository-id="repository.id" />
       </template>
+      <section
+        v-show="group === 'repository'"
+        class="box account-runner-services"
+        :aria-label="t('runnerServiceRepository')"
+      >
+        <h3><AppIcon name="lock" /> {{ repository.owner }}/{{ repository.name }}</h3>
+        <p>{{ t("accountRunnerDescription") }}</p>
+        <p class="row-meta">{{ t("accountRunnerPrivateLock") }}</p>
+        <nav class="settings-actions" :aria-label="t('accountRunnerLinks')">
+          <RouterLink class="btn btn-sm" :to="repositoryPath('code')">{{
+            t("accountRunnerOpenCode")
+          }}</RouterLink>
+          <RouterLink class="btn btn-sm" :to="repositoryPath('actions')">{{
+            t("accountRunnerOpenActions")
+          }}</RouterLink>
+          <RouterLink class="btn btn-sm" :to="workflowDirectoryPath()">{{
+            t("accountRunnerEditWorkflows")
+          }}</RouterLink>
+          <RouterLink class="btn btn-sm" :to="repositoryPath('settings')">{{
+            t("accountRunnerSettings")
+          }}</RouterLink>
+        </nav>
+        <p class="row-meta">{{ t("accountRunnerServiceScope") }}</p>
+      </section>
     </template>
   </div>
 </template>
@@ -189,6 +218,29 @@ onUnmounted(() => {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
+}
+.signing-workbench {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-4);
+}
+.signing-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.signing-types legend {
+  margin-bottom: var(--space-2);
+}
+.signing-types label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
 }
 .account-runner-services {
   gap: var(--space-3);

@@ -310,7 +310,11 @@ export const runnerMessages = {
     signingErrorNotCurrent: "该申请已不是当前版本，请刷新后重试。",
     signingErrorTeamCredentialsMissing:
       "请先在签名凭据中配置 apple-development 与 apple-connect 凭据。",
-    signingUploadTitle: "签名 IPA 或 APK",
+    signingUploadTitle: "签名文件",
+    signingFileType: "文件类型",
+    signingFileType_ipa: "IPA",
+    signingFileType_apk: "APK",
+    signingFileType_extension: "浏览器扩展",
     signingApkTitle: "签名 APK",
     signingApkDescription: "选择已批准的 Android 配置，上传未签名的 APK。",
     signingApkNoProfiles: "没有可用的 Android 签名配置。请先批准并启用配置。",
@@ -674,7 +678,11 @@ export const runnerMessages = {
     signingErrorNotCurrent: "This application is no longer current. Refresh and try again.",
     signingErrorTeamCredentialsMissing:
       "Configure the apple-development and apple-connect credentials in Signing credentials first.",
-    signingUploadTitle: "Sign an IPA or APK",
+    signingUploadTitle: "Sign a file",
+    signingFileType: "File type",
+    signingFileType_ipa: "IPA",
+    signingFileType_apk: "APK",
+    signingFileType_extension: "Browser extension",
     signingApkTitle: "Sign an APK",
     signingApkDescription: "Choose an approved Android profile and upload an unsigned APK.",
     signingApkNoProfiles:

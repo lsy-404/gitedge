@@ -16,12 +16,9 @@ import AppIcon from "./AppIcon.vue";
 import NoticeBar from "./NoticeBar.vue";
 import SelectField from "./SelectField.vue";
 import SigningDistribution from "./SigningDistribution.vue";
-import SigningExtension from "./SigningExtension.vue";
 import SigningTestFlight from "./SigningTestFlight.vue";
 import StatusBadge from "./StatusBadge.vue";
 import StatusState from "./StatusState.vue";
-
-const emit = defineEmits<{ upload: [] }>();
 
 type Detail = { id: string; kind: "flight" | "distribution" };
 
@@ -171,7 +168,6 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <SigningExtension />
   <section class="box signing-history" :aria-label="t('settingsCodeSigning')">
     <div class="box-header">
       <h3>{{ t("codeSigningHistory") }}</h3>
@@ -179,9 +175,6 @@ onUnmounted(() => {
         visibleEntries.length
       }}</span>
       <div class="settings-actions box-header-end">
-        <FluentButton type="button" size="small" @click="emit('upload')">{{
-          t("signingApkTitle")
-        }}</FluentButton>
         <RouterLink
           class="btn btn-sm"
           :to="{ path: '/settings/account', query: { section: 'runners', tab: 'services' } }"
