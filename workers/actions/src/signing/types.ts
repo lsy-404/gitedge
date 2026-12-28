@@ -16,6 +16,7 @@ export interface SigningEnv {
   readonly GIT: Pick<Fetcher, "fetch">;
   readonly SIGNING_COORDINATORS: DurableObjectNamespace<import("./coordinator").SigningCoordinator>;
   readonly TESTFLIGHT_PORTALS?: string;
+  readonly TESTFLIGHT_ELIGIBILITY_KEY?: string;
   readonly TESTFLIGHT_REGISTRY: DurableObjectNamespace<
     import("./testflight-registry").TestFlightRegistry
   >;

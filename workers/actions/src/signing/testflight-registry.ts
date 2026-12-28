@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { SigningTesters } from "../../../../packages/contracts/src/signing";
 import type { SigningEnv } from "./types";
 import { ApplicationError } from "./applications";
+import { TeamEnrollments, type TeamChange } from "./testflight-enrollment";
 
 export type TestFlightTarget = {
   repositoryId: string;
@@ -12,7 +13,14 @@ export type TestFlightTarget = {
 };
 export type TestFlightBinding = {
   email: string;
-  state: "processing" | "waiting" | "invited" | "removing";
+  state:
+    | "team_pending"
+    | "team_expired"
+    | "team_review"
+    | "processing"
+    | "waiting"
+    | "invited"
+    | "removing";
   testerId: string | null;
   groupId: string;
   appId: string;
@@ -43,8 +51,10 @@ export async function withAppLease<T>(
   }
 }
 
-export class TestFlightRegistry extends DurableObject {
-  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+export class TestFlightRegistry extends DurableObject<SigningEnv> {
+  private readonly team: TeamEnrollments;
+
+  constructor(ctx: DurableObjectState, env: SigningEnv) {
     super(ctx, env);
     ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS codes (
@@ -64,9 +74,18 @@ export class TestFlightRegistry extends DurableObject {
       CREATE INDEX IF NOT EXISTS bindings_by_tester ON bindings(app_id, group_id, tester_id);
       CREATE TABLE IF NOT EXISTS leases (app_id TEXT PRIMARY KEY, token TEXT NOT NULL, expires_at INTEGER NOT NULL);
     `);
+    this.team = new TeamEnrollments(ctx.storage, env, this);
   }
 
-  // Apple mutations run outside the object. A bounded lease serializes changes to the same app.
+  async changeTeam(input: TeamChange) {
+    return this.team.change(input);
+  }
+
+  override async alarm() {
+    await this.team.alarm();
+  }
+
+  // A bounded lease serializes all Apple mutations for a single app.
   lock(appId: string): Lease | null {
     const token = crypto.randomUUID();
     const now = Date.now();
@@ -87,6 +106,13 @@ export class TestFlightRegistry extends DurableObject {
       lease.appId,
       lease.token
     );
+  }
+
+  teamReserved(lease: Lease, email: string): boolean {
+    this.check(lease, lease.appId);
+    return !!this.ctx.storage.sql
+      .exec("SELECT 1 FROM team_access WHERE app_id=? AND email=?", lease.appId, email)
+      .toArray().length;
   }
 
   private check(lease: Lease, appId: string) {
@@ -260,8 +286,9 @@ export class TestFlightRegistry extends DurableObject {
     }
   }
 
-  forgetTester(lease: Lease, groupId: string, testerId: string): void {
+  async forgetTester(lease: Lease, groupId: string, testerId: string): Promise<void> {
     this.check(lease, lease.appId);
+    if (await this.team.removeTester(lease, groupId, testerId)) return;
     this.ctx.storage.sql.exec(
       "DELETE FROM bindings WHERE app_id=? AND group_id=? AND tester_id=?",
       lease.appId,

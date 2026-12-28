@@ -109,6 +109,7 @@ export async function changeTesters(
     if (input.action === "revoke-code") {
       if (!(await registry.revoke(lease, target, input.codeId))) throw invalidCode();
     } else if (input.action === "invite") {
+      if (await registry.teamReserved(lease, input.email)) throw alreadyMember();
       if (await member(access, { email: input.email })) throw alreadyMember();
       const policy = await requireInvitation(access);
       const id = await addMember(access, input.email);
@@ -152,6 +153,7 @@ async function redeem(env: SigningEnv, code: string, email: string): Promise<voi
     if (!current || current.id !== scope.id || (current.claimant && current.claimant !== claimant))
       throw invalidCode();
     if (current.accepted) return;
+    if (await registry.teamReserved(lease, email)) throw alreadyMember();
     const existing = await member(access, { email });
     if (existing && !current.claimant) throw alreadyMember();
     const policy = await requireInvitation(access);

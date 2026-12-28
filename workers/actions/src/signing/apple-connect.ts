@@ -26,6 +26,7 @@ export type AppleProvisionResult =
 
 interface Failure {
   ok: false;
+  status?: number;
   step?: "certificate" | "devices" | "bundle" | "capabilities" | "profile";
   code: string;
   detail: string;
@@ -264,7 +265,7 @@ async function httpFailure(response: Response): Promise<Failure> {
     );
   }
   const reason = [first?.code, first?.detail].filter(Boolean).join(": ");
-  return failure("apple_connect_rejected", reason ? `${reason}` : `Rejected with HTTP ${status}`);
+  return { ...failure("apple_connect_rejected", reason || `Rejected with HTTP ${status}`), status };
 }
 
 function sameBytes(left: Uint8Array, right: Uint8Array): boolean {

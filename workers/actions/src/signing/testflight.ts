@@ -22,11 +22,19 @@ import { withAppLease } from "./testflight-registry";
 export const groupName = "GitEdge Internal";
 const portals = z.record(
   SigningIosDistributionSchema.shape.bundleId,
-  z.strictObject({
-    repositoryId: z.uuid(),
-    profile: SigningProfileSchema.shape.name,
-    externalGroup: z.string().min(1).max(255).optional(),
-  })
+  z
+    .strictObject({
+      repositoryId: z.uuid(),
+      profile: SigningProfileSchema.shape.name,
+      externalGroup: z.string().min(1).max(255).optional(),
+      teamAccess: z
+        .strictObject({
+          role: z.literal("MARKETING"),
+          eligibilityUrl: z.url({ protocol: /^https$/ }),
+        })
+        .optional(),
+    })
+    .refine(({ teamAccess, externalGroup }) => !teamAccess || !externalGroup)
 );
 export function testFlightPortal(env: SigningEnv, bundleId: string) {
   return portals.parse(JSON.parse(env.TESTFLIGHT_PORTALS ?? "{}"))[bundleId];

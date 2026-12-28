@@ -42,7 +42,11 @@ const account = z.object({
   tier: z.enum(["user", "full"]),
 });
 const change = account
-  .extend({ action: z.enum(["apply", "unbind"]), email: TestFlightEmailSchema })
+  .extend({
+    action: z.enum(["apply", "unbind"]),
+    email: TestFlightEmailSchema,
+    licenseId: z.string().min(1).max(128).optional(),
+  })
   .strict();
 type Change = z.infer<typeof change>;
 const requestSchema = z.union([account.extend({ action: z.literal("list") }).strict(), change]);
@@ -169,6 +173,22 @@ export class TestFlightPortal extends WorkerEntrypoint<SigningEnv> {
       const registry = testFlightRegistry(this.env);
       const list = () => registry.bindings(config.repositoryId, bundleId, input.subject);
       if (input.action !== "list") {
+        if (config.teamAccess) {
+          if (input.tier !== "user") throw unavailableGroup();
+          const result = await registry.changeTeam({
+            bundleId,
+            subject: input.subject,
+            email: input.email,
+            action: input.action,
+            licenseId: input.licenseId,
+          });
+          if (!result.ok)
+            return errorResponse(result.status, result.code, "Could not update team access.");
+          if (result.handled) {
+            const bindings = (await list()).map(({ email, state }) => ({ email, state }));
+            return dataResponse({ bindings });
+          }
+        }
         const app = await openBoundApp(this.env, { ...config, bundleId });
         await withAppLease(this.env, app.appId, async (lease) => {
           const rows = await list();
