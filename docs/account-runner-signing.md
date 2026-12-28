@@ -160,6 +160,8 @@ Use **View TestFlight** on a successful iOS workflow request to check the app's 
 
 For a ready, unexpired **Internal Only** build, **Prepare internal testing** requires recent authentication. It creates the private **GitEdge Internal** group if needed and verifies the assignment with Apple. Confirm distribution first when the group already has testers.
 
+To withdraw a build from a private external group, open **View TestFlight**, choose **Remove build from group** beside that group, and confirm the app, build number and group name. GitEdge checks the assignment with Apple after removal. This leaves the group's testers and other builds in place.
+
 ### TestFlight testers
 
 Open **Manage testers** on the approved iOS workflow profile or in **View TestFlight**. Select a private internal or external group for that app. The owner can invite by email, resend a pending invitation or remove a tester from this group. A group needs a testable iOS build to send invitations. Internal testers must already have access to the app in App Store Connect. GitEdge never assigns an Apple role. Groups with public links are excluded.

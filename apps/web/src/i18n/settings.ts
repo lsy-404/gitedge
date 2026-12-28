@@ -87,6 +87,9 @@ export const settingsMessages = {
     testFlightExternalPrepare: "关联外测组",
     testFlightExternalPrepareHint: "将此构建关联到私有外测组 {group}。外测需通过 Apple 审核。",
     testFlightExternalGroupAssigned: "外测组 · {group}",
+    testFlightRemoveExternalBuild: "解除关联",
+    testFlightConfirmRemoveExternal:
+      "解除 {bundle} 的 {version}（构建 {build}）与外测组 {group} 的关联？",
     testFlightExternalSubmitHint: "请在 App Store Connect 中提交 TestFlight 审核。",
     testFlightCheckReview: "检查审核资料",
     testFlightReview_contact: "审核联系人",
@@ -387,6 +390,9 @@ export const settingsMessages = {
     testFlightExternalPrepareHint:
       "Add this build to the private external group {group}. External testing requires Apple review approval.",
     testFlightExternalGroupAssigned: "External group · {group}",
+    testFlightRemoveExternalBuild: "Remove build from group",
+    testFlightConfirmRemoveExternal:
+      "Remove {bundle} {version} (build {build}) from external group {group}?",
     testFlightExternalSubmitHint: "Submit this build for TestFlight review in App Store Connect.",
     testFlightCheckReview: "Check review information",
     testFlightReview_contact: "Review contact",

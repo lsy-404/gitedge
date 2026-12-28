@@ -49,9 +49,14 @@ export const SigningTestFlightInputSchema = z
     appId: appleAppId,
     buildId: appleBuildId,
     externalGroupId: appleBuildId.optional(),
+    removeExternalGroupId: appleBuildId.optional(),
     notifyMembers: z.literal(true).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    ({ removeExternalGroupId, externalGroupId, notifyMembers }) =>
+      !removeExternalGroupId || (!externalGroupId && !notifyMembers)
+  );
 export type SigningTestFlightInput = z.infer<typeof SigningTestFlightInputSchema>;
 
 export const SigningTestFlightSchema = z
@@ -73,6 +78,10 @@ export const SigningTestFlightSchema = z
             expirationDate: z.string().nullable(),
             groups: z.array(z.string()),
             canPrepare: z.boolean(),
+            externalAssignments: z
+              .array(z.strictObject({ id: appleBuildId, name: z.string() }))
+              .max(50)
+              .optional(),
             externalGroup: z
               .strictObject({
                 id: appleBuildId,

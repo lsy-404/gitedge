@@ -93,6 +93,54 @@ async function checkReview(buildId: string): Promise<void> {
   }
 }
 
+async function removeExternalAssignment(
+  appId: string,
+  buildId: string,
+  groupId: string
+): Promise<void> {
+  const current = testFlight.value;
+  const build = current?.builds.find((item) => item.id === buildId);
+  if (
+    locked.value ||
+    current?.appId !== appId ||
+    !build?.externalAssignments?.some((group) => group.id === groupId)
+  )
+    return;
+  testFlightBusy.value = buildId;
+  testFlightError.value = "";
+  const { repositoryId, profile } = props.request;
+  try {
+    testFlight.value = await api.signingTestFlight(repositoryId, profile, {
+      appId,
+      buildId,
+      removeExternalGroupId: groupId,
+    });
+  } catch (cause) {
+    if (reauth.intercept(cause, () => removeExternalAssignment(appId, buildId, groupId))) return;
+    testFlightError.value = flightError(cause, t);
+  } finally {
+    testFlightBusy.value = "";
+  }
+}
+
+function confirmRemoveExternal(appId: string, buildId: string, groupId: string): void {
+  const current = testFlight.value;
+  const build = current?.builds.find((item) => item.id === buildId);
+  const group = build?.externalAssignments?.find((item) => item.id === groupId);
+  if (!current || current.appId !== appId || !build || !group || locked.value) return;
+  if (
+    window.confirm(
+      t("testFlightConfirmRemoveExternal", {
+        bundle: current.bundleId,
+        version: build.version,
+        build: build.build,
+        group: group.name,
+      })
+    )
+  )
+    void removeExternalAssignment(appId, buildId, groupId);
+}
+
 async function prepareTestFlight(
   appId: string,
   buildId: string,
@@ -255,11 +303,27 @@ onMounted(load);
               })
             }}
           </div>
+          <div v-for="group in build.externalAssignments" :key="group.id" class="flight-full">
+            <span>{{ t("testFlightExternalGroupAssigned", { group: group.name }) }}</span>
+            <FluentButton
+              type="button"
+              size="small"
+              :busy="testFlightBusy === build.id"
+              :disabled="locked"
+              @click="confirmRemoveExternal(testFlight.appId, build.id, group.id)"
+              >{{ t("testFlightRemoveExternalBuild") }}</FluentButton
+            >
+          </div>
           <template v-if="build.externalGroup">
-            <div v-if="build.externalGroup.assigned">
+            <div
+              v-if="
+                build.externalGroup.assigned &&
+                !build.externalAssignments?.some((group) => group.id === build.externalGroup?.id)
+              "
+            >
               {{ t("testFlightExternalGroupAssigned", { group: build.externalGroup.name }) }}
             </div>
-            <template v-else>
+            <template v-if="!build.externalGroup.assigned">
               <p class="flight-full">
                 {{ t("testFlightExternalPrepareHint", { group: build.externalGroup.name }) }}
               </p>
