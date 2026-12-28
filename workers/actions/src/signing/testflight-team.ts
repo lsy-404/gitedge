@@ -10,7 +10,7 @@ const root = APPLE_CONNECT_ORIGIN + "/v1/";
 const id = z.string().min(1).max(128);
 const scope = z.object({
   roles: z.array(z.string()),
-  allAppsVisible: z.boolean(),
+  allAppsVisible: z.boolean().nullish(),
   provisioningAllowed: z.boolean().nullish(),
 });
 const invitation = z.object({
@@ -69,6 +69,7 @@ function single<T>({ items, truncated }: { items: T[]; truncated: boolean }): T 
 }
 
 function onlyMarketing(attrs: z.infer<typeof scope>) {
+  // Apple can omit false flags, so app membership is verified through visibleApps.
   return (
     !attrs.allAppsVisible &&
     !attrs.provisioningAllowed &&
