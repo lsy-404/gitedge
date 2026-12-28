@@ -24,7 +24,7 @@ export const group = resource.extend({
   attributes: z.object({
     name: z.string(),
     isInternalGroup: z.boolean(),
-    hasAccessToAllBuilds: z.boolean().optional(),
+    hasAccessToAllBuilds: z.boolean().nullish(),
     publicLinkEnabled: z.boolean().nullish(),
   }),
 });
