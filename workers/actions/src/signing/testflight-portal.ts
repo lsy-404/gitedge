@@ -171,13 +171,16 @@ export class TestFlightPortal extends WorkerEntrypoint<
               if (!access) throw unavailableGroup();
               await apply(this.env, access, lease, input, previous);
             } else {
-              const access = await boundGroup(app);
+              let access: GroupAccess | undefined;
               try {
+                access = await boundGroup(app);
                 await apply(this.env, access, lease, input);
               } catch (error) {
+                if (!(error instanceof ApplicationError)) throw error;
+                const unavailable = !access && error.code === "testflight_group_unavailable";
                 if (
-                  !(error instanceof ApplicationError) ||
-                  error.code !== "testflight_not_eligible"
+                  !unavailable &&
+                  !["testflight_not_eligible", "testflight_build_unavailable"].includes(error.code)
                 )
                   throw error;
                 const external = await externalGroup(app, config.externalGroup);

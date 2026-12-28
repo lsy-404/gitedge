@@ -168,7 +168,7 @@ Open **Manage testers** on the approved iOS workflow profile or in **View TestFl
 
 An authorized product portal can request invitations to **GitEdge Internal** directly. Set `vars.actions.TESTFLIGHT_PORTALS` in the operator file to a JSON string mapping each bundle identifier to its Runner `repositoryId` and workflow `profile`. Bind the portal Worker to the Actions `TestFlightPortal` entrypoint with a fixed `bundleId` in its service binding props. The portal supplies the authenticated account subject and tier. The browser cannot select a repository, app or group.
 
-Optionally set `externalGroup` in a bundle entry to the exact name of one private external group. If Apple rejects a new internal enrollment as ineligible, the portal tries that group. It must have an approved, testable iOS build. Existing bindings stay in their original group. A single-email account must unbind before changing email. Removing a bound tester from that group in GitEdge releases the binding.
+Optionally set `externalGroup` in a bundle entry to the exact name of one private external group. The portal tries this group for a new enrollment when the internal group has no testable build, the group is unavailable or Apple rejects the tester as ineligible. The external group must have an approved, testable iOS build. Existing bindings stay in their original group. A single-email account must unbind before changing email. Removing a bound tester from that group in GitEdge releases the binding.
 
 ## Windows recipes
 
