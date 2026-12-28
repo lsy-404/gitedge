@@ -116,6 +116,16 @@ export async function boundGroup(
   return selectGroup(app, internal.length === 1 ? internal[0] : undefined);
 }
 
+export async function externalGroup(app: TestFlightApp, name: string): Promise<GroupAccess | null> {
+  const { items, truncated } = await appGroups(app);
+  if (truncated) throw unavailableGroup();
+  const matches = items.filter((row) => row.attributes.name === name);
+  if (matches.length > 1) throw unavailableGroup();
+  const match = matches[0];
+  if (!match || match.attributes.isInternalGroup || match.attributes.publicLinkEnabled) return null;
+  return { ...app, groupId: match.id, internal: false };
+}
+
 export async function originalGroup(
   app: TestFlightApp,
   groupId: string
@@ -123,9 +133,8 @@ export async function originalGroup(
   const { items, truncated } = await appGroups(app);
   const original = items.find((item) => item.id === groupId);
   if (!original && !truncated) return null;
-  if (!original?.attributes.isInternalGroup || original.attributes.publicLinkEnabled)
-    throw unavailableGroup();
-  return { ...app, groupId, internal: true };
+  if (!original || original.attributes.publicLinkEnabled) throw unavailableGroup();
+  return { ...app, groupId, internal: original.attributes.isInternalGroup };
 }
 
 type InvitationPolicy = { automatic: boolean };

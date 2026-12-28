@@ -166,7 +166,9 @@ Open **Manage testers** on the approved iOS workflow profile or in **View TestFl
 
 **Generate code** displays a single-use GitEdge invitation code once. Share the code and the link to `/testflight` separately. The tester enters the code and email on the page without a GitEdge account. Codes expire after 24 hours. Each group allows up to 20 outstanding codes. The owner can revoke unused codes. After an interrupted request, retry with the same email. Apple sends the TestFlight invitation.
 
-An authorized product portal can request invitations to **GitEdge Internal** directly. Set `vars.actions.TESTFLIGHT_PORTALS` in the operator file to a JSON string mapping each bundle identifier to its Runner `repositoryId` and workflow `profile`. Bind the portal Worker to the Actions `TestFlightPortal` entrypoint with a fixed `bundleId` in its service binding props. The portal supplies the authenticated account subject and tier. The browser cannot select a repository, app or group. A single-email account must unbind before changing email. Removing a bound tester from that group in GitEdge releases the binding.
+An authorized product portal can request invitations to **GitEdge Internal** directly. Set `vars.actions.TESTFLIGHT_PORTALS` in the operator file to a JSON string mapping each bundle identifier to its Runner `repositoryId` and workflow `profile`. Bind the portal Worker to the Actions `TestFlightPortal` entrypoint with a fixed `bundleId` in its service binding props. The portal supplies the authenticated account subject and tier. The browser cannot select a repository, app or group.
+
+Optionally set `externalGroup` in a bundle entry to the exact name of one private external group. If Apple rejects a new internal enrollment as ineligible, the portal tries that group. It must have an approved, testable iOS build. Existing bindings stay in their original group. A single-email account must unbind before changing email. Removing a bound tester from that group in GitEdge releases the binding.
 
 ## Windows recipes
 

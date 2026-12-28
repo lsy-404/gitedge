@@ -13,6 +13,7 @@ import {
   addMember,
   alreadyMember,
   boundGroup,
+  externalGroup,
   member,
   openBoundApp,
   pendingInvitation,
@@ -36,7 +37,11 @@ import type { SigningEnv } from "./types";
 const bundle = SigningIosDistributionSchema.shape.bundleId;
 const portals = z.record(
   bundle,
-  z.strictObject({ repositoryId: z.uuid(), profile: SigningProfileSchema.shape.name })
+  z.strictObject({
+    repositoryId: z.uuid(),
+    profile: SigningProfileSchema.shape.name,
+    externalGroup: z.string().min(1).max(255).optional(),
+  })
 );
 const account = z.object({
   subject: z.string().regex(/^[a-f0-9]{64}$/),
@@ -157,9 +162,29 @@ export class TestFlightPortal extends WorkerEntrypoint<
                 "testflight_limit",
                 "Unbind your current Apple ID first."
               );
-            const access = await boundGroup(app);
-            if (previous && previous.groupId !== access.groupId) throw unavailableGroup();
-            await apply(this.env, access, lease, input, previous);
+            if (!config.externalGroup) {
+              const access = await boundGroup(app);
+              if (previous && previous.groupId !== access.groupId) throw unavailableGroup();
+              await apply(this.env, access, lease, input, previous);
+            } else if (previous) {
+              const access = await originalGroup(app, previous.groupId);
+              if (!access) throw unavailableGroup();
+              await apply(this.env, access, lease, input, previous);
+            } else {
+              const access = await boundGroup(app);
+              try {
+                await apply(this.env, access, lease, input);
+              } catch (error) {
+                if (
+                  !(error instanceof ApplicationError) ||
+                  error.code !== "testflight_not_eligible"
+                )
+                  throw error;
+                const external = await externalGroup(app, config.externalGroup);
+                if (!external) throw error;
+                await apply(this.env, external, lease, input);
+              }
+            }
           }
         });
         log.info("testflight:portal-updated", { operation: input.action, appId: app.appId });
