@@ -85,6 +85,7 @@ const buildsSchema = z.object({
           attributes: z.object({
             internalBuildState: z.string().nullish(),
             externalBuildState: z.string().nullish(),
+            autoNotifyEnabled: z.boolean().nullish(),
           }),
         }),
         group.extend({ type: z.literal("betaGroups") }),
@@ -124,7 +125,7 @@ async function recentBuilds(
         "fields[builds]":
           "version,expired,expirationDate,processingState,buildAudienceType,preReleaseVersion,buildBetaDetail,betaGroups",
         "fields[preReleaseVersions]": "version,platform",
-        "fields[buildBetaDetails]": "internalBuildState,externalBuildState",
+        "fields[buildBetaDetails]": "internalBuildState,externalBuildState,autoNotifyEnabled",
         "fields[betaGroups]": "name,isInternalGroup",
         "limit[betaGroups]": "50",
       }),
@@ -134,7 +135,11 @@ async function recentBuilds(
   const versions = new Map<string, string>();
   const details = new Map<
     string,
-    { internalBuildState?: string | null; externalBuildState?: string | null }
+    {
+      internalBuildState?: string | null;
+      externalBuildState?: string | null;
+      autoNotifyEnabled?: boolean | null;
+    }
   >();
   const groupsById = new Map<string, string | null>();
   for (const item of response.included ?? []) {
@@ -196,7 +201,11 @@ async function recentBuilds(
       internalState,
       externalState,
       externalGroup: canAssociate
-        ? { ...external, assigned: assigned.data.some((ref) => ref.id === external.id) }
+        ? {
+            ...external,
+            assigned: assigned.data.some((ref) => ref.id === external.id),
+            autoNotify: detail?.autoNotifyEnabled ?? null,
+          }
         : undefined,
       internalOnly,
       expired,
@@ -331,12 +340,70 @@ export async function openTestFlight(
   return { client, appId, bundleId, repositoryId, profile: name };
 }
 
+const present = z
+  .string()
+  .nullish()
+  .transform((value) => !!value?.trim());
+const reviewDetails = z.object({
+  contactFirstName: present,
+  contactLastName: present,
+  contactPhone: present,
+  contactEmail: present,
+  demoAccountRequired: z.boolean().nullish(),
+  demoAccountName: present,
+});
+const appInfo = z.object({ description: present, feedbackEmail: present });
+const buildInfo = z.object({ whatsNew: present });
+
+async function reviewReadiness(client: AppleConnectClient, appId: string, buildId: string) {
+  const [contact, app, build] = await Promise.all([
+    client.parsed(
+      "GET",
+      query(`apps/${appId}/betaAppReviewDetail`, {
+        "fields[betaAppReviewDetails]": Object.keys(reviewDetails.shape).join(","),
+      }),
+      z.object({ data: z.object({ attributes: reviewDetails }).nullable() })
+    ),
+    client.parsed(
+      "GET",
+      query(`apps/${appId}/betaAppLocalizations`, {
+        "fields[betaAppLocalizations]": "description,feedbackEmail",
+        limit: "200",
+      }),
+      z.object({ data: z.array(z.object({ attributes: appInfo })) })
+    ),
+    client.parsed(
+      "GET",
+      query(`builds/${buildId}/betaBuildLocalizations`, {
+        "fields[betaBuildLocalizations]": "whatsNew",
+        limit: "200",
+      }),
+      z.object({ data: z.array(z.object({ attributes: buildInfo })) })
+    ),
+  ]);
+  const info = unwrap(contact).data?.attributes;
+  return {
+    contact: !!(
+      info?.contactFirstName &&
+      info.contactLastName &&
+      info.contactPhone &&
+      info.contactEmail
+    ),
+    account: !!(info?.demoAccountRequired && info.demoAccountName),
+    details: unwrap(app).data.some(
+      ({ attributes }) => attributes.description && attributes.feedbackEmail
+    ),
+    notes: unwrap(build).data.some(({ attributes }) => attributes.whatsNew),
+  };
+}
+
 export async function signingTestFlight(
   env: SigningEnv,
   ownerId: string,
   repositoryId: string,
   name: string,
-  selection?: SigningTestFlightInput
+  selection: SigningTestFlightInput | undefined,
+  reviewBuildId: string | null
 ): Promise<SigningTestFlight> {
   const log = createLogger(env.LOG_LEVEL, { service: "actions-testflight", repoId: repositoryId });
   try {
@@ -347,6 +414,16 @@ export async function signingTestFlight(
         ? await findGroup(client, appId, portal.externalGroup, false)
         : null;
     let builds = await recentBuilds(client, appId, external);
+    if (reviewBuildId) {
+      const target = builds.find((build) => build.id === reviewBuildId);
+      if (!target?.externalGroup?.assigned || target.externalState !== "READY_FOR_BETA_SUBMISSION")
+        throw new ApplicationError(
+          409,
+          "testflight_build_unavailable",
+          "Refresh the external build list."
+        );
+      target.externalGroup.review = await reviewReadiness(client, appId, target.id);
+    }
     if (selection) {
       const target = builds.find((build) => build.id === selection.buildId);
       const groupId = selection.externalGroupId;

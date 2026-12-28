@@ -26,6 +26,13 @@ const locked = computed(
 );
 watchEffect(() => emit("locked", locked.value));
 
+const reviewLabels = {
+  contact: "testFlightReview_contact",
+  account: "testFlightReview_account",
+  details: "testFlightReview_details",
+  notes: "testFlightReview_notes",
+};
+
 const flightStateKeys: Record<string, string> = {
   PROCESSING: "testFlightState_PROCESSING",
   VALID: "testFlightState_VALID",
@@ -60,6 +67,26 @@ async function load(): Promise<void> {
     testFlight.value = await api.signingTestFlight(repositoryId, profile);
   } catch (cause) {
     testFlight.value = null;
+    testFlightError.value = flightError(cause, t);
+  } finally {
+    testFlightBusy.value = "";
+  }
+}
+
+async function checkReview(buildId: string): Promise<void> {
+  const build = testFlight.value?.builds.find((item) => item.id === buildId);
+  if (
+    locked.value ||
+    !build?.externalGroup?.assigned ||
+    build.externalState !== "READY_FOR_BETA_SUBMISSION"
+  )
+    return;
+  testFlightBusy.value = buildId;
+  testFlightError.value = "";
+  const { repositoryId, profile } = props.request;
+  try {
+    testFlight.value = await api.signingTestFlight(repositoryId, profile, undefined, buildId);
+  } catch (cause) {
     testFlightError.value = flightError(cause, t);
   } finally {
     testFlightBusy.value = "";
@@ -246,14 +273,48 @@ onMounted(load);
                 >{{ t("testFlightExternalPrepare") }}</FluentButton
               >
             </template>
-            <p
+            <template
               v-if="
                 build.externalGroup.assigned && build.externalState === 'READY_FOR_BETA_SUBMISSION'
               "
-              class="flight-full"
             >
-              {{ t("testFlightExternalSubmitHint") }}
-            </p>
+              <p class="flight-full">{{ t("testFlightExternalSubmitHint") }}</p>
+              <FluentButton
+                type="button"
+                :busy="testFlightBusy === build.id"
+                :disabled="locked"
+                @click="checkReview(build.id)"
+                >{{ t("testFlightCheckReview") }}</FluentButton
+              >
+              <div v-if="build.externalGroup.review" class="flight-full">
+                <div v-for="(label, item) in reviewLabels" :key="item">
+                  {{ t(label) }} ·
+                  {{
+                    t(
+                      item === "account"
+                        ? build.externalGroup.review[item]
+                          ? "testFlightReviewAccountPresent"
+                          : "testFlightReviewAccountNotConfirmed"
+                        : build.externalGroup.review[item]
+                          ? "testFlightReviewConfigured"
+                          : "testFlightReviewMissing"
+                    )
+                  }}
+                </div>
+                <div>
+                  {{ t("testFlightAutoNotify") }} ·
+                  {{
+                    t(
+                      build.externalGroup.autoNotify == null
+                        ? "testFlightAutoNotifyUnknown"
+                        : build.externalGroup.autoNotify
+                          ? "testFlightAutoNotifyOn"
+                          : "testFlightAutoNotifyOff"
+                    )
+                  }}
+                </div>
+              </div>
+            </template>
           </template>
           <template v-if="build.canPrepare"
             ><p class="flight-full">{{ t("testFlightPrepareHint") }}</p>

@@ -74,7 +74,20 @@ export const SigningTestFlightSchema = z
             groups: z.array(z.string()),
             canPrepare: z.boolean(),
             externalGroup: z
-              .strictObject({ id: appleBuildId, name: z.string(), assigned: z.boolean() })
+              .strictObject({
+                id: appleBuildId,
+                name: z.string(),
+                assigned: z.boolean(),
+                autoNotify: z.boolean().nullable(),
+                review: z
+                  .strictObject({
+                    contact: z.boolean(),
+                    account: z.boolean(),
+                    details: z.boolean(),
+                    notes: z.boolean(),
+                  })
+                  .optional(),
+              })
               .optional(),
           })
           .strict()

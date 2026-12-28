@@ -1395,7 +1395,14 @@ async function handleApplicationRoute(
       const selection = read
         ? undefined
         : SigningTestFlightInputSchema.parse(await readJsonLimited(request, 1024));
-      return dataResponse(await signingTestFlight(env, user.id, repository.id, profile, selection));
+      const reviewBuildId = read
+        ? SigningTestFlightInputSchema.shape.buildId
+            .nullable()
+            .parse(url.searchParams.get("reviewBuildId"))
+        : null;
+      return dataResponse(
+        await signingTestFlight(env, user.id, repository.id, profile, selection, reviewBuildId)
+      );
     }
     if (path.length === 2) {
       if (read) return dataResponse(await appleTeamStatus(env, user.id, repository.id));

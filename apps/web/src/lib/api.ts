@@ -767,9 +767,14 @@ export const api = {
     request<unknown>(
       `/api/actions/signing/requests/${encodeURIComponent(requestId)}/ios-distribution?repositoryId=${encodeURIComponent(repositoryId)}`
     ).then((data): SigningIosDistribution => SigningIosDistributionSchema.parse(data)),
-  signingTestFlight: (repositoryId: string, profile: string, selection?: SigningTestFlightInput) =>
+  signingTestFlight: (
+    repositoryId: string,
+    profile: string,
+    selection?: SigningTestFlightInput,
+    reviewBuildId?: string
+  ) =>
     request<unknown>(
-      `${signingPath("/apple-team/testflight", repositoryId)}&profile=${encodeURIComponent(profile)}`,
+      `${signingPath("/apple-team/testflight", repositoryId)}&profile=${encodeURIComponent(profile)}${reviewBuildId ? `&reviewBuildId=${encodeURIComponent(reviewBuildId)}` : ""}`,
       selection
         ? {
             method: "POST",
