@@ -12,7 +12,7 @@ export type TestFlightTarget = {
 };
 export type TestFlightBinding = {
   email: string;
-  state: "processing" | "invited" | "removing";
+  state: "processing" | "waiting" | "invited" | "removing";
   testerId: string | null;
   groupId: string;
   appId: string;

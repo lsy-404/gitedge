@@ -116,13 +116,34 @@ export async function boundGroup(
   return selectGroup(app, internal.length === 1 ? internal[0] : undefined);
 }
 
-export async function externalGroup(app: TestFlightApp, name: string): Promise<GroupAccess | null> {
+export async function externalGroup(app: TestFlightApp, name: string): Promise<GroupAccess> {
   const { items, truncated } = await appGroups(app);
   if (truncated) throw unavailableGroup();
   const matches = items.filter((row) => row.attributes.name === name);
   if (matches.length > 1) throw unavailableGroup();
-  const match = matches[0];
-  if (!match || match.attributes.isInternalGroup || match.attributes.publicLinkEnabled) return null;
+  const match =
+    matches[0] ??
+    unwrap(
+      await app.client.parsed(
+        "POST",
+        `${APPLE_CONNECT_ORIGIN}/v1/betaGroups`,
+        z.object({ data: group }),
+        {
+          data: {
+            type: "betaGroups",
+            attributes: { name, isInternalGroup: false, publicLinkEnabled: false },
+            relationships: { app: { data: { type: "apps", id: app.appId } } },
+          },
+        }
+      )
+    ).data;
+  if (
+    match.attributes.name !== name ||
+    match.attributes.isInternalGroup ||
+    match.attributes.publicLinkEnabled ||
+    match.attributes.hasAccessToAllBuilds
+  )
+    throw unavailableGroup();
   return { ...app, groupId: match.id, internal: false };
 }
 
