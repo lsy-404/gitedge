@@ -277,6 +277,7 @@ export async function addMember(access: GroupAccess, email: string): Promise<str
     await access.client.list(
       "/v1/betaTesters",
       {
+        ...(access.internal ? { "filter[apps]": access.appId } : {}),
         "filter[email]": email,
         "fields[betaTesters]": "email",
         limit: "2",
