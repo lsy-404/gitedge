@@ -11,13 +11,14 @@ const id = z.string().min(1).max(128);
 const scope = z.object({
   roles: z.array(z.string()),
   allAppsVisible: z.boolean(),
-  provisioningAllowed: z.boolean(),
+  provisioningAllowed: z.boolean().nullish(),
 });
 const invitation = z.object({
   id,
   attributes: scope.extend({ email: z.string(), expirationDate: z.string() }),
 });
 const user = z.object({ id, attributes: scope.extend({ username: z.string() }) });
+const log = createLogger(undefined, { service: "actions-testflight-team" });
 const eligible = new Set(["ACCOUNT_HOLDER", "ADMIN", "APP_MANAGER", "DEVELOPER", "MARKETING"]);
 
 export const grantSchema = z.discriminatedUnion("kind", [
@@ -52,7 +53,7 @@ export const teamUnavailable = () =>
 
 function checked<T>(result: AppleConnectResult<T>): T {
   if (result.ok) return result.value;
-  createLogger(undefined, { service: "actions-testflight-team" }).warn("testflight:apple-failed", {
+  log.warn("testflight:apple-failed", {
     code: result.code,
     status: result.status,
     reason: result.detail.match(/^[A-Z][A-Z0-9_.]{1,79}(?=:|$)/)?.[0],
@@ -117,16 +118,18 @@ async function teamInvite(app: TestFlightApp, email: string) {
 
 async function appScope(app: TestFlightApp, kind: "users" | "userInvitations", resourceId: string) {
   const response = await app.client.list(
-    "/v1/" + kind + "/" + encodeURIComponent(resourceId) + "/relationships/visibleApps",
-    { limit: "200" },
-    z.object({ id, type: z.literal("apps") }),
+    "/v1/" + kind + "/" + encodeURIComponent(resourceId) + "/visibleApps",
+    { limit: "200", "fields[apps]": "bundleId" },
+    z.object({ id, type: z.literal("apps"), attributes: z.object({ bundleId: z.string() }) }),
     200
   );
   if (!response.ok && response.status === 404) throw pendingInvitation();
   const result = checked(response);
   if (result.truncated) throw teamReview();
   return {
-    visible: result.items.some((item) => item.id === app.appId),
+    visible: result.items.some(
+      (item) => item.id === app.appId && item.attributes.bundleId === app.bundleId
+    ),
     count: result.items.length,
   };
 }
@@ -215,15 +218,21 @@ export async function resolveAccess(
   }
   if (grant.kind === "sending") throw teamReview();
   const path = "userInvitations/" + encodeURIComponent(grant.invitationId);
-  const result = await app.client.parsed(
+  const result = await app.client.send(
     "GET",
     query(path, {
       "fields[userInvitations]": "email,roles,allAppsVisible,provisioningAllowed,expirationDate",
-    }),
-    z.object({ data: invitation })
+    })
   );
   if (result.ok || result.status !== 404) {
-    const { data: invite } = checked(result);
+    const record = z.object({ data: invitation }).safeParse(checked(result));
+    if (!record.success) {
+      log.warn("testflight:invitation-invalid", {
+        reason: record.error.issues.map((item) => item.path.join(".")).join("."),
+      });
+      throw pendingInvitation();
+    }
+    const { data: invite } = record.data;
     const expiresAt = Date.parse(invite.attributes.expirationDate);
     if (
       invite.id !== grant.invitationId ||
@@ -235,6 +244,7 @@ export async function resolveAccess(
     if (remove || grant.expiresAt === null || Date.now() >= expiresAt) {
       const apps = await appScope(app, "userInvitations", invite.id);
       if (!apps.visible || apps.count !== 1) throw teamReview();
+      log.info("testflight:invitation-verified", { operation: "MARKETING", internal: true });
     }
     if (!remove && Date.now() < expiresAt)
       return { kind: "pending", invitationId: invite.id, expiresAt };
