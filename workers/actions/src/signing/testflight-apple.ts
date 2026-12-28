@@ -3,6 +3,7 @@ import type {
   SigningTesterGroup,
   SigningTesters,
 } from "../../../../packages/contracts/src/signing";
+import { createLogger } from "../../../../src/worker/common/logger";
 import { ApplicationError } from "./applications";
 import { APPLE_CONNECT_ORIGIN, type AppleConnectClient } from "./apple-connect";
 import { group, groupName, openTestFlight, query, unwrap } from "./testflight";
@@ -291,24 +292,36 @@ export async function addMember(access: GroupAccess, email: string): Promise<str
     (tester && tester.email?.toLowerCase() !== email)
   )
     throw unavailableGroup();
+  const betaGroups = { data: [{ type: "betaGroups", id: access.groupId }] };
   const result = tester
-    ? await access.client.send("POST", testerPath(access), { data: [testerRef(tester.id)] })
+    ? await access.client.send(
+        "POST",
+        `${APPLE_CONNECT_ORIGIN}/v1/betaTesters/${encodeURIComponent(tester.id)}/relationships/betaGroups`,
+        betaGroups
+      )
     : await access.client.send("POST", `${APPLE_CONNECT_ORIGIN}/v1/betaTesters`, {
         data: {
           type: "betaTesters",
           attributes: { email },
-          relationships: {
-            betaGroups: { data: [{ type: "betaGroups", id: access.groupId }] },
-          },
+          relationships: { betaGroups },
         },
       });
   if (!result.ok) {
-    if (result.code === "apple_connect_rejected")
+    if (result.code === "apple_connect_rejected") {
+      createLogger(undefined, { service: "actions-testflight", repoId: access.repositoryId }).warn(
+        "testflight:tester-rejected",
+        {
+          operation: tester ? "link" : "create",
+          internal: access.internal,
+          code: result.detail.match(/^[A-Z][A-Z0-9_.]{1,79}(?=:|$)/)?.[0] ?? "unknown",
+        }
+      );
       throw new ApplicationError(
         422,
         "testflight_not_eligible",
         "Apple did not accept this tester for this group."
       );
+    }
     if (
       result.code === "apple_connect_unavailable" ||
       result.code === "apple_connect_response_invalid"
