@@ -1,5 +1,7 @@
 import { z } from "zod";
 import {
+  SigningIosDistributionSchema,
+  SigningProfileSchema,
   SigningTestFlightInputSchema,
   SigningTestFlightSchema,
   type SigningTestFlight,
@@ -18,6 +20,19 @@ import type { SigningEnv } from "./types";
 import { withAppLease } from "./testflight-registry";
 
 export const groupName = "GitEdge Internal";
+const portals = z.record(
+  SigningIosDistributionSchema.shape.bundleId,
+  z.strictObject({
+    repositoryId: z.uuid(),
+    profile: SigningProfileSchema.shape.name,
+    externalGroup: z.string().min(1).max(255).optional(),
+  })
+);
+export function testFlightPortal(env: SigningEnv, bundleId: string) {
+  return portals.parse(JSON.parse(env.TESTFLIGHT_PORTALS ?? "{}"))[bundleId];
+}
+
+type ExternalGroup = { id: string; name: string };
 const resource = z.object({ id: z.string().min(1) });
 const one = z.object({ data: resource.nullable() });
 export const group = resource.extend({
@@ -94,7 +109,8 @@ export function query(path: string, params: Record<string, string>) {
 
 async function recentBuilds(
   client: AppleConnectClient,
-  appId: string
+  appId: string,
+  external: ExternalGroup | null
 ): Promise<SigningTestFlight["builds"]> {
   const response = unwrap(
     await client.parsed(
@@ -157,13 +173,31 @@ async function recentBuilds(
       attributes.processingState === "VALID" &&
       (internalState === "READY_FOR_BETA_TESTING" || internalState === "IN_BETA_TESTING") &&
       !groups.includes(groupName);
+    const externalState = detail?.externalBuildState ?? null;
+    const canAssociate =
+      external &&
+      !expired &&
+      attributes.buildAudienceType === "APP_STORE_ELIGIBLE" &&
+      attributes.processingState === "VALID" &&
+      externalState &&
+      [
+        "READY_FOR_BETA_SUBMISSION",
+        "WAITING_FOR_BETA_REVIEW",
+        "IN_BETA_REVIEW",
+        "BETA_APPROVED",
+        "READY_FOR_BETA_TESTING",
+        "IN_BETA_TESTING",
+      ].includes(externalState);
     return {
       id,
       version,
       build: attributes.version,
       processingState: attributes.processingState,
       internalState,
-      externalState: detail?.externalBuildState ?? null,
+      externalState,
+      externalGroup: canAssociate
+        ? { ...external, assigned: assigned.data.some((ref) => ref.id === external.id) }
+        : undefined,
       internalOnly,
       expired,
       expirationDate,
@@ -173,21 +207,54 @@ async function recentBuilds(
   });
 }
 
-async function prepareGroup(client: AppleConnectClient, selection: SigningTestFlightInput) {
+async function findGroup(
+  client: AppleConnectClient,
+  appId: string,
+  name: string,
+  internal: boolean
+) {
   const matches = unwrap(
     await client.parsed(
       "GET",
       query("betaGroups", {
-        "filter[app]": selection.appId,
-        "filter[name]": groupName,
+        "filter[app]": appId,
+        "filter[name]": name,
         "fields[betaGroups]": "name,isInternalGroup,hasAccessToAllBuilds,publicLinkEnabled",
         limit: "2",
       }),
       z.object({ data: z.array(group) })
     )
   );
-  const builds = { data: [{ type: "builds", id: selection.buildId }] };
   const existing = matches.data[0];
+  if (!existing) return null;
+  const attrs = existing.attributes;
+  if (
+    matches.data.length !== 1 ||
+    attrs.name !== name ||
+    attrs.isInternalGroup !== internal ||
+    attrs.publicLinkEnabled ||
+    (internal ? attrs.hasAccessToAllBuilds !== false : attrs.hasAccessToAllBuilds)
+  ) {
+    if (!internal) return null;
+    throw new ApplicationError(
+      409,
+      "testflight_group_unavailable",
+      "Choose a private testing group in App Store Connect."
+    );
+  }
+  return { id: existing.id, name };
+}
+
+async function prepareGroup(
+  client: AppleConnectClient,
+  selection: SigningTestFlightInput,
+  external?: ExternalGroup
+) {
+  const groupId = selection.externalGroupId;
+  const existing = await findGroup(client, selection.appId, external?.name ?? groupName, !external);
+  if (groupId && existing?.id !== groupId)
+    throw new ApplicationError(409, "testflight_group_unavailable", "Refresh the external group.");
+  const builds = { data: [{ type: "builds", id: selection.buildId }] };
   if (!existing) {
     unwrap(
       await client.send("POST", `${APPLE_CONNECT_ORIGIN}/v1/betaGroups`, {
@@ -200,20 +267,6 @@ async function prepareGroup(client: AppleConnectClient, selection: SigningTestFl
     );
     return;
   }
-  const unavailable = new ApplicationError(
-    409,
-    "testflight_group_unavailable",
-    "Use a private internal testing group in App Store Connect."
-  );
-  const attrs = existing.attributes;
-  if (
-    matches.data.length !== 1 ||
-    attrs.name !== groupName ||
-    !attrs.isInternalGroup ||
-    attrs.hasAccessToAllBuilds !== false ||
-    attrs.publicLinkEnabled
-  )
-    throw unavailable;
   const base = `${APPLE_CONNECT_ORIGIN}/v1/betaGroups/${encodeURIComponent(existing.id)}/relationships`;
   const members = unwrap(
     await client.parsed("GET", `${base}/betaTesters?limit=1`, z.object({ data: z.array(resource) }))
@@ -288,35 +341,51 @@ export async function signingTestFlight(
   const log = createLogger(env.LOG_LEVEL, { service: "actions-testflight", repoId: repositoryId });
   try {
     const { client, appId, bundleId } = await openTestFlight(env, ownerId, repositoryId, name);
-    let builds = await recentBuilds(client, appId);
+    const portal = testFlightPortal(env, bundleId);
+    const external =
+      portal?.repositoryId === repositoryId && portal.profile === name && portal.externalGroup
+        ? await findGroup(client, appId, portal.externalGroup, false)
+        : null;
+    let builds = await recentBuilds(client, appId, external);
     if (selection) {
       const target = builds.find((build) => build.id === selection.buildId);
-      if (appId !== selection.appId || !target || !target.internalOnly || target.expired)
+      const groupId = selection.externalGroupId;
+      const assigned = (build: SigningTestFlight["builds"][number]) =>
+        groupId
+          ? build.externalGroup?.id === groupId && build.externalGroup.assigned
+          : build.groups.includes(groupName);
+      if (
+        appId !== selection.appId ||
+        !target ||
+        target.expired ||
+        (groupId ? target.externalGroup?.id !== groupId : !target.internalOnly)
+      )
         throw new ApplicationError(
           409,
           "testflight_build_unavailable",
           "Refresh the TestFlight build list."
         );
-      if (!target.groups.includes(groupName)) {
-        if (!target.canPrepare)
+      if (!assigned(target)) {
+        if (!groupId && !target.canPrepare)
           throw new ApplicationError(
             409,
             "testflight_build_unavailable",
             "The build is not ready for internal testing."
           );
-        await withAppLease(env, appId, () => prepareGroup(client, selection));
-        builds = await recentBuilds(client, appId);
-        if (
-          !builds.some(
-            (build) => build.id === selection.buildId && build.groups.includes(groupName)
-          )
-        )
+        await withAppLease(env, appId, () =>
+          prepareGroup(client, selection, groupId ? target.externalGroup : undefined)
+        );
+        builds = await recentBuilds(client, appId, external);
+        if (!builds.some((build) => build.id === selection.buildId && assigned(build)))
           throw new ApplicationError(
             409,
             "testflight_group_unavailable",
             "Refresh TestFlight to verify the build assignment."
           );
-        log.info("testflight:internal-build-added", { profile: name, build: target.build });
+        log.info(groupId ? "testflight:external-build-added" : "testflight:internal-build-added", {
+          profile: name,
+          build: target.build,
+        });
       }
     }
     return SigningTestFlightSchema.parse({ appId, bundleId, builds });

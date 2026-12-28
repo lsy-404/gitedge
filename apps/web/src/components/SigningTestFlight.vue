@@ -69,13 +69,18 @@ async function load(): Promise<void> {
 async function prepareTestFlight(
   appId: string,
   buildId: string,
-  notifyMembers?: true
+  notifyMembers?: true,
+  externalGroupId?: string
 ): Promise<void> {
   const current = testFlight.value;
+  const selected = current?.builds.find((build) => build.id === buildId);
   if (
     locked.value ||
     current?.appId !== appId ||
-    !current.builds.some((build) => build.id === buildId && build.canPrepare)
+    !selected ||
+    (externalGroupId
+      ? selected.externalGroup?.id !== externalGroupId || selected.externalGroup.assigned
+      : !selected.canPrepare)
   )
     return;
   testFlightBusy.value = buildId;
@@ -86,27 +91,37 @@ async function prepareTestFlight(
       appId,
       buildId,
       notifyMembers,
+      externalGroupId,
     });
   } catch (cause) {
-    if (reauth.intercept(cause, () => prepareTestFlight(appId, buildId, notifyMembers))) return;
+    if (
+      reauth.intercept(cause, () =>
+        prepareTestFlight(appId, buildId, notifyMembers, externalGroupId)
+      )
+    )
+      return;
     if (
       !notifyMembers &&
       cause instanceof ApiError &&
       cause.code === "testflight_confirm_distribution"
     ) {
-      const selected = current.builds.find((build) => build.id === buildId);
       testFlightBusy.value = "";
       if (
-        selected &&
         window.confirm(
-          t("testFlightConfirmDistribution", {
-            bundle: current.bundleId,
-            version: selected.version,
-            build: selected.build,
-          })
+          t(
+            externalGroupId
+              ? "testFlightConfirmExternalDistribution"
+              : "testFlightConfirmDistribution",
+            {
+              bundle: current.bundleId,
+              version: selected.version,
+              build: selected.build,
+              group: selected.externalGroup?.name,
+            }
+          )
         )
       ) {
-        await prepareTestFlight(appId, buildId, true);
+        await prepareTestFlight(appId, buildId, true, externalGroupId);
       }
       return;
     }
@@ -213,6 +228,33 @@ onMounted(load);
               })
             }}
           </div>
+          <template v-if="build.externalGroup">
+            <div v-if="build.externalGroup.assigned">
+              {{ t("testFlightExternalGroupAssigned", { group: build.externalGroup.name }) }}
+            </div>
+            <template v-else>
+              <p class="flight-full">
+                {{ t("testFlightExternalPrepareHint", { group: build.externalGroup.name }) }}
+              </p>
+              <FluentButton
+                type="button"
+                :busy="testFlightBusy === build.id"
+                :disabled="locked"
+                @click="
+                  prepareTestFlight(testFlight.appId, build.id, undefined, build.externalGroup.id)
+                "
+                >{{ t("testFlightExternalPrepare") }}</FluentButton
+              >
+            </template>
+            <p
+              v-if="
+                build.externalGroup.assigned && build.externalState === 'READY_FOR_BETA_SUBMISSION'
+              "
+              class="flight-full"
+            >
+              {{ t("testFlightExternalSubmitHint") }}
+            </p>
+          </template>
           <template v-if="build.canPrepare"
             ><p class="flight-full">{{ t("testFlightPrepareHint") }}</p>
             <FluentButton

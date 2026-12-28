@@ -2,7 +2,6 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { z } from "zod";
 import {
   SigningIosDistributionSchema,
-  SigningProfileSchema,
   TestFlightEmailSchema,
 } from "../../../../packages/contracts/src/signing";
 import { dataResponse, errorResponse } from "../../../../src/worker/common/http";
@@ -34,17 +33,10 @@ import {
   type Lease,
   type TestFlightBinding,
 } from "./testflight-registry";
+import { testFlightPortal } from "./testflight";
 import type { SigningEnv } from "./types";
 
 const bundle = SigningIosDistributionSchema.shape.bundleId;
-const portals = z.record(
-  bundle,
-  z.strictObject({
-    repositoryId: z.uuid(),
-    profile: SigningProfileSchema.shape.name,
-    externalGroup: z.string().min(1).max(255).optional(),
-  })
-);
 const account = z.object({
   subject: z.string().regex(/^[a-f0-9]{64}$/),
   tier: z.enum(["user", "full"]),
@@ -165,16 +157,13 @@ async function unbind(
   await registry.setBinding(lease, subject, email, null, null);
 }
 
-export class TestFlightPortal extends WorkerEntrypoint<
-  SigningEnv & { TESTFLIGHT_PORTALS?: string }
-> {
+export class TestFlightPortal extends WorkerEntrypoint<SigningEnv> {
   async fetch(request: Request): Promise<Response> {
     const log = createLogger(this.env.LOG_LEVEL, { service: "actions-testflight-portal" });
     try {
       if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "Use POST.");
       const { bundleId } = z.strictObject({ bundleId: bundle }).parse(this.ctx.props);
-      const destinations = portals.parse(JSON.parse(this.env.TESTFLIGHT_PORTALS ?? "{}"));
-      const config = destinations[bundleId];
+      const config = testFlightPortal(this.env, bundleId);
       if (!config) throw unavailableGroup();
       const input = requestSchema.parse(await readJsonLimited(request, 1024));
       const registry = testFlightRegistry(this.env);

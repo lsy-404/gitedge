@@ -45,7 +45,12 @@ const appleAppId = z.string().regex(/^[1-9]\d{0,20}$/);
 const appleBuildId = z.string().regex(/^[a-zA-Z0-9-]{1,128}$/);
 
 export const SigningTestFlightInputSchema = z
-  .object({ appId: appleAppId, buildId: appleBuildId, notifyMembers: z.literal(true).optional() })
+  .object({
+    appId: appleAppId,
+    buildId: appleBuildId,
+    externalGroupId: appleBuildId.optional(),
+    notifyMembers: z.literal(true).optional(),
+  })
   .strict();
 export type SigningTestFlightInput = z.infer<typeof SigningTestFlightInputSchema>;
 
@@ -68,6 +73,9 @@ export const SigningTestFlightSchema = z
             expirationDate: z.string().nullable(),
             groups: z.array(z.string()),
             canPrepare: z.boolean(),
+            externalGroup: z
+              .strictObject({ id: appleBuildId, name: z.string(), assigned: z.boolean() })
+              .optional(),
           })
           .strict()
       )

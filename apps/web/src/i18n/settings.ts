@@ -84,6 +84,12 @@ export const settingsMessages = {
       "将 {bundle} 的 {version}（构建 {build}）分发给 GitEdge Internal 的现有测试员？Apple 可能会通知他们。",
     testFlightNoReadyBuild: "此组暂无可测试的 iOS 构建。请先关联可用的构建。",
     testFlightPrepare: "准备内部测试",
+    testFlightExternalPrepare: "关联外测组",
+    testFlightExternalPrepareHint: "将此构建关联到私有外测组 {group}。外测需通过 Apple 审核。",
+    testFlightExternalGroupAssigned: "外测组 · {group}",
+    testFlightExternalSubmitHint: "请在 App Store Connect 中提交 TestFlight 审核。",
+    testFlightConfirmExternalDistribution:
+      "将 {bundle} 的 {version}（构建 {build}）关联到外测组 {group}？Apple 可能会通知组内现有测试员。外测需通过 Apple 审核。",
     testFlightErrorMissing: "请先配置 App Store Connect 凭据。",
     testFlightErrorUnauthorized: "App Store Connect 凭据无权访问此应用。",
     testFlightErrorUnavailable: "无法连接 App Store Connect，请重试。",
@@ -364,6 +370,13 @@ export const settingsMessages = {
     testFlightPrepareHint:
       "Add this build to GitEdge Internal. If the group has testers, confirm distribution before proceeding.",
     testFlightPrepare: "Prepare internal testing",
+    testFlightExternalPrepare: "Add to external group",
+    testFlightExternalPrepareHint:
+      "Add this build to the private external group {group}. External testing requires Apple review approval.",
+    testFlightExternalGroupAssigned: "External group · {group}",
+    testFlightExternalSubmitHint: "Submit this build for TestFlight review in App Store Connect.",
+    testFlightConfirmExternalDistribution:
+      "Add {bundle} {version} (build {build}) to external group {group}? Apple may notify its current testers. External testing requires Apple review approval.",
     testFlightConfirmDistribution:
       "Distribute {bundle} {version} (build {build}) to the current members of GitEdge Internal? Apple may notify them.",
     testFlightNoReadyBuild:

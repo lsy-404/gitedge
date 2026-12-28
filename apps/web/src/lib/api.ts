@@ -15,6 +15,7 @@ import type {
   SigningRequest,
   SigningRequestEntry,
   SigningTestFlight,
+  SigningTestFlightInput,
   SigningTesterAction,
 } from "../../../../packages/contracts/src/signing";
 import type {
@@ -766,11 +767,7 @@ export const api = {
     request<unknown>(
       `/api/actions/signing/requests/${encodeURIComponent(requestId)}/ios-distribution?repositoryId=${encodeURIComponent(repositoryId)}`
     ).then((data): SigningIosDistribution => SigningIosDistributionSchema.parse(data)),
-  signingTestFlight: (
-    repositoryId: string,
-    profile: string,
-    selection?: { appId: string; buildId: string; notifyMembers?: true }
-  ) =>
+  signingTestFlight: (repositoryId: string, profile: string, selection?: SigningTestFlightInput) =>
     request<unknown>(
       `${signingPath("/apple-team/testflight", repositoryId)}&profile=${encodeURIComponent(profile)}`,
       selection
