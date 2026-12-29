@@ -40,7 +40,7 @@ export function testFlightPortal(env: SigningEnv, bundleId: string) {
   return portals.parse(JSON.parse(env.TESTFLIGHT_PORTALS ?? "{}"))[bundleId];
 }
 
-type ExternalGroup = { id: string; name: string };
+type AssignedGroup = { id: string; name: string };
 const resource = z.object({ id: z.string().min(1) });
 const one = z.object({ data: resource.nullable() });
 export const group = resource.extend({
@@ -119,8 +119,14 @@ export function query(path: string, params: Record<string, string>) {
 async function recentBuilds(
   client: AppleConnectClient,
   appId: string,
-  external: ExternalGroup | null
-): Promise<SigningTestFlight["builds"]> {
+  external: AssignedGroup | null,
+  manageInternal: boolean
+): Promise<
+  (SigningTestFlight["builds"][number] & {
+    internalAssignment?: AssignedGroup;
+    assignedGroupIds: string[];
+  })[]
+> {
   const response = unwrap(
     await client.parsed(
       "GET",
@@ -171,11 +177,19 @@ async function recentBuilds(
         "Incomplete TestFlight metadata."
       );
     const groups: string[] = [];
-    const externalAssignments: ExternalGroup[] = [];
+    let privateInternal: AssignedGroup | undefined;
+    const externalAssignments: AssignedGroup[] = [];
     for (const ref of assigned.data) {
       const attrs = groupsById.get(ref.id);
-      if (attrs?.isInternalGroup) groups.push(attrs.name);
-      else if (attrs?.publicLinkEnabled === false && !attrs.hasAccessToAllBuilds)
+      if (attrs?.isInternalGroup) {
+        groups.push(attrs.name);
+        if (
+          attrs.name === groupName &&
+          attrs.hasAccessToAllBuilds === false &&
+          !attrs.publicLinkEnabled
+        )
+          privateInternal = { id: ref.id, name: attrs.name };
+      } else if (attrs?.publicLinkEnabled === false && !attrs.hasAccessToAllBuilds)
         externalAssignments.push({ id: ref.id, name: attrs.name });
     }
     const detail = details.get(relationships.buildBetaDetail?.data?.id ?? "");
@@ -227,6 +241,8 @@ async function recentBuilds(
       expirationDate,
       groups,
       canPrepare,
+      assignedGroupIds: assigned.data.map((item) => item.id),
+      internalAssignment: manageInternal && internalOnly && !expired ? privateInternal : undefined,
     };
   });
 }
@@ -272,7 +288,7 @@ async function findGroup(
 async function prepareGroup(
   client: AppleConnectClient,
   selection: SigningTestFlightInput,
-  external?: ExternalGroup
+  external?: AssignedGroup
 ) {
   const groupId = selection.externalGroupId;
   const existing = await findGroup(client, selection.appId, external?.name ?? groupName, !external);
@@ -424,11 +440,13 @@ export async function signingTestFlight(
   try {
     const { client, appId, bundleId } = await openTestFlight(env, ownerId, repositoryId, name);
     const portal = testFlightPortal(env, bundleId);
+    const managed = portal?.repositoryId === repositoryId && portal.profile === name;
     const external =
-      portal?.repositoryId === repositoryId && portal.profile === name && portal.externalGroup
+      managed && portal.externalGroup
         ? await findGroup(client, appId, portal.externalGroup, false)
         : null;
-    let builds = await recentBuilds(client, appId, external);
+    const readBuilds = () => recentBuilds(client, appId, external, managed && !!portal.teamAccess);
+    let builds = await readBuilds();
     if (reviewBuildId) {
       const target = builds.find((build) => build.id === reviewBuildId);
       if (!target?.externalGroup?.assigned || target.externalState !== "READY_FOR_BETA_SUBMISSION")
@@ -439,10 +457,12 @@ export async function signingTestFlight(
         );
       target.externalGroup.review = await reviewReadiness(client, appId, target.id);
     }
-    const removeId = selection?.removeExternalGroupId;
-    if (selection && removeId) {
+    if (selection && (selection.removeExternalGroupId || selection.removeInternal)) {
+      const internal = selection.removeInternal === true;
       const target = builds.find((build) => build.id === selection.buildId);
-      const assignment = target?.externalAssignments?.find((item) => item.id === removeId);
+      const assignment = internal
+        ? target?.internalAssignment
+        : target?.externalAssignments?.find((item) => item.id === selection.removeExternalGroupId);
       if (selection.appId !== appId || !target || !assignment)
         throw new ApplicationError(
           409,
@@ -450,35 +470,40 @@ export async function signingTestFlight(
           "Refresh the build assignments."
         );
       builds = await withAppLease(env, appId, async () => {
-        const current = await findGroup(client, appId, assignment.name, false);
-        if (current?.id !== removeId)
+        const current = await findGroup(client, appId, assignment.name, internal);
+        if (current?.id !== assignment.id)
           throw new ApplicationError(
             409,
             "testflight_group_unavailable",
-            "Refresh the external group."
+            "Refresh the testing group."
           );
         unwrap(
           await client.send(
             "DELETE",
-            `${APPLE_CONNECT_ORIGIN}/v1/betaGroups/${encodeURIComponent(removeId)}/relationships/builds`,
+            `${APPLE_CONNECT_ORIGIN}/v1/betaGroups/${encodeURIComponent(assignment.id)}/relationships/builds`,
             { data: [{ type: "builds", id: target.id }] }
           )
         );
-        const updated = await recentBuilds(client, appId, external);
+        const unconfirmed = new ApplicationError(
+          409,
+          "testflight_removal_unconfirmed",
+          "Refresh TestFlight to verify the build removal."
+        );
+        const updated = await readBuilds().catch(() => {
+          throw unconfirmed;
+        });
         const build = updated.find((item) => item.id === target.id);
-        if (!build || build.externalAssignments?.some((item) => item.id === removeId))
-          throw new ApplicationError(
-            409,
-            "testflight_group_unavailable",
-            "Refresh TestFlight to verify the build removal."
-          );
+        if (!build || build.assignedGroupIds.includes(assignment.id)) throw unconfirmed;
         return updated;
       });
-      log.info("testflight:external-build-removed", {
-        profile: name,
-        build: target.build,
-        groupId: removeId,
-      });
+      log.info(
+        internal ? "testflight:internal-build-removed" : "testflight:external-build-removed",
+        {
+          profile: name,
+          build: target.build,
+          groupId: assignment.id,
+        }
+      );
     } else if (selection) {
       const target = builds.find((build) => build.id === selection.buildId);
       const groupId = selection.externalGroupId;
@@ -507,7 +532,7 @@ export async function signingTestFlight(
         await withAppLease(env, appId, () =>
           prepareGroup(client, selection, groupId ? target.externalGroup : undefined)
         );
-        builds = await recentBuilds(client, appId, external);
+        builds = await readBuilds();
         if (!builds.some((build) => build.id === selection.buildId && assigned(build)))
           throw new ApplicationError(
             409,
@@ -520,11 +545,22 @@ export async function signingTestFlight(
         });
       }
     }
-    return SigningTestFlightSchema.parse({ appId, bundleId, builds });
+    return SigningTestFlightSchema.parse({
+      appId,
+      bundleId,
+      builds: builds.map(({ internalAssignment, assignedGroupIds, ...build }) =>
+        internalAssignment ? { ...build, canRemoveInternal: true } : build
+      ),
+    });
   } catch (error) {
     log.warn("testflight:request-failed", {
       profile: name,
-      operation: selection?.removeExternalGroupId ? "remove" : selection ? "prepare" : "list",
+      operation:
+        selection?.removeInternal || selection?.removeExternalGroupId
+          ? "remove"
+          : selection
+            ? "prepare"
+            : "list",
       code: error instanceof ApplicationError ? error.code : "unknown",
     });
     throw error;

@@ -93,17 +93,19 @@ async function checkReview(buildId: string): Promise<void> {
   }
 }
 
-async function removeExternalAssignment(
+async function removeAssignment(
   appId: string,
   buildId: string,
-  groupId: string
+  groupId: string | null
 ): Promise<void> {
   const current = testFlight.value;
   const build = current?.builds.find((item) => item.id === buildId);
   if (
     locked.value ||
     current?.appId !== appId ||
-    !build?.externalAssignments?.some((group) => group.id === groupId)
+    (groupId === null
+      ? !build?.canRemoveInternal
+      : !build?.externalAssignments?.some((group) => group.id === groupId))
   )
     return;
   testFlightBusy.value = buildId;
@@ -113,10 +115,15 @@ async function removeExternalAssignment(
     testFlight.value = await api.signingTestFlight(repositoryId, profile, {
       appId,
       buildId,
-      removeExternalGroupId: groupId,
+      ...(groupId === null ? { removeInternal: true } : { removeExternalGroupId: groupId }),
     });
   } catch (cause) {
-    if (reauth.intercept(cause, () => removeExternalAssignment(appId, buildId, groupId))) return;
+    if (reauth.intercept(cause, () => removeAssignment(appId, buildId, groupId))) return;
+    if (cause instanceof ApiError && cause.code === "testflight_removal_unconfirmed") {
+      testFlight.value = null;
+      testFlightError.value = t("testFlightRemovalUnconfirmed");
+      return;
+    }
     testFlightError.value = flightError(cause, t);
   } finally {
     testFlightBusy.value = "";
@@ -138,7 +145,23 @@ function confirmRemoveExternal(appId: string, buildId: string, groupId: string):
       })
     )
   )
-    void removeExternalAssignment(appId, buildId, groupId);
+    void removeAssignment(appId, buildId, groupId);
+}
+
+function confirmRemoveInternal(appId: string, buildId: string): void {
+  const current = testFlight.value;
+  const build = current?.builds.find((item) => item.id === buildId);
+  if (!current || current.appId !== appId || !build?.canRemoveInternal || locked.value) return;
+  if (
+    window.confirm(
+      t("testFlightConfirmRemoveInternal", {
+        bundle: current.bundleId,
+        version: build.version,
+        build: build.build,
+      })
+    )
+  )
+    void removeAssignment(appId, buildId, null);
 }
 
 async function prepareTestFlight(
@@ -303,6 +326,15 @@ onMounted(load);
               })
             }}
           </div>
+          <FluentButton
+            v-if="build.canRemoveInternal"
+            type="button"
+            size="small"
+            :busy="testFlightBusy === build.id"
+            :disabled="locked"
+            @click="confirmRemoveInternal(testFlight.appId, build.id)"
+            >{{ t("testFlightRemoveInternalBuild") }}</FluentButton
+          >
           <div v-for="group in build.externalAssignments" :key="group.id" class="flight-full">
             <span>{{ t("testFlightExternalGroupAssigned", { group: group.name }) }}</span>
             <FluentButton

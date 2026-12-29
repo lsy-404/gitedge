@@ -50,12 +50,14 @@ export const SigningTestFlightInputSchema = z
     buildId: appleBuildId,
     externalGroupId: appleBuildId.optional(),
     removeExternalGroupId: appleBuildId.optional(),
+    removeInternal: z.literal(true).optional(),
     notifyMembers: z.literal(true).optional(),
   })
   .strict()
   .refine(
-    ({ removeExternalGroupId, externalGroupId, notifyMembers }) =>
-      !removeExternalGroupId || (!externalGroupId && !notifyMembers)
+    ({ removeExternalGroupId, removeInternal, externalGroupId, notifyMembers }) =>
+      (!removeExternalGroupId && !removeInternal) ||
+      (!externalGroupId && !notifyMembers && !(removeInternal && removeExternalGroupId))
   );
 export type SigningTestFlightInput = z.infer<typeof SigningTestFlightInputSchema>;
 
@@ -78,6 +80,7 @@ export const SigningTestFlightSchema = z
             expirationDate: z.string().nullable(),
             groups: z.array(z.string()),
             canPrepare: z.boolean(),
+            canRemoveInternal: z.literal(true).optional(),
             externalAssignments: z
               .array(z.strictObject({ id: appleBuildId, name: z.string() }))
               .max(50)

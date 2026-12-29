@@ -78,6 +78,9 @@ export const settingsMessages = {
     testFlightNoExpiration: "未提供到期时间",
     testFlightGroups: "内测组 · {groups}",
     testFlightNoGroups: "无",
+    testFlightRemoveInternalBuild: "解除 GitEdge Internal 关联",
+    testFlightConfirmRemoveInternal:
+      "解除 {bundle} 的 {version}（构建 {build}）与 GitEdge Internal 的关联？只移除此组关联，保留组成员和构建。",
     testFlightPrepareHint:
       "将此构建关联到私有组 GitEdge Internal。组内已有测试员时，分发前需确认。",
     testFlightConfirmDistribution:
@@ -114,6 +117,7 @@ export const settingsMessages = {
     testFlightErrorAppMissing: "App Store Connect 中找不到此应用。",
     testFlightErrorBuildUnavailable: "此构建暂时不可用于测试，请刷新后重试。",
     testFlightErrorGroupUnavailable: "测试组不可用，请检查 App Store Connect。",
+    testFlightRemovalUnconfirmed: "Apple 已接收解除关联请求，结果尚未确认。请刷新列表核对该构建。",
     iosDistribution: "分发",
     iosDistributionMode: "分发方式",
     iosDistributionMode_development: "开发",
@@ -383,6 +387,9 @@ export const settingsMessages = {
     testFlightNoExpiration: "No expiration date provided",
     testFlightGroups: "Internal groups · {groups}",
     testFlightNoGroups: "None",
+    testFlightRemoveInternalBuild: "Remove from GitEdge Internal",
+    testFlightConfirmRemoveInternal:
+      "Remove {bundle} {version} (build {build}) from GitEdge Internal? Only this group association will be removed; group members and the build will remain.",
     testFlightPrepareHint:
       "Add this build to GitEdge Internal. If the group has testers, confirm distribution before proceeding.",
     testFlightPrepare: "Prepare internal testing",
@@ -422,6 +429,8 @@ export const settingsMessages = {
     testFlightErrorBuildUnavailable:
       "This build is unavailable for testing. Refresh and try again.",
     testFlightErrorGroupUnavailable: "The testing group is unavailable. Check App Store Connect.",
+    testFlightRemovalUnconfirmed:
+      "Apple accepted the removal request. Refresh the list to confirm the build’s testing groups.",
     iosDistribution: "Distribute",
     iosDistributionMode: "Distribution method",
     iosDistributionMode_development: "Development",
