@@ -50,6 +50,15 @@ const change = account
   .strict();
 type Change = z.infer<typeof change>;
 const requestSchema = z.union([account.extend({ action: z.literal("list") }).strict(), change]);
+const portalBinding = z.strictObject({
+  bundleId: bundle,
+  operation: z.literal("link-existing").optional(),
+});
+const association = z.strictObject({
+  subject: account.shape.subject,
+  email: TestFlightEmailSchema,
+  licenseId: z.string().min(1).max(128),
+});
 
 async function apply(
   env: SigningEnv,
@@ -166,11 +175,20 @@ export class TestFlightPortal extends WorkerEntrypoint<SigningEnv> {
     const log = createLogger(this.env.LOG_LEVEL, { service: "actions-testflight-portal" });
     try {
       if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "Use POST.");
-      const { bundleId } = z.strictObject({ bundleId: bundle }).parse(this.ctx.props);
+      const { bundleId, operation } = portalBinding.parse(this.ctx.props);
       const config = testFlightPortal(this.env, bundleId);
       if (!config) throw unavailableGroup();
-      const input = requestSchema.parse(await readJsonLimited(request, 1024));
       const registry = testFlightRegistry(this.env);
+      const body = await readJsonLimited(request, 1024);
+      if (operation === "link-existing") {
+        const identity = association.parse(body);
+        const result = await registry.changeTeam({ ...identity, bundleId, action: operation });
+        if (!result.ok)
+          return errorResponse(result.status, result.code, "Could not link the existing tester.");
+        if (!result.handled) throw alreadyMember();
+        return dataResponse({ linked: true });
+      }
+      const input = requestSchema.parse(body);
       const list = () => registry.bindings(config.repositoryId, bundleId, input.subject);
       if (input.action !== "list") {
         if (config.teamAccess) {

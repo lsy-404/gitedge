@@ -40,7 +40,7 @@ export type TeamChange = {
   bundleId: string;
   subject: string;
   email: string;
-  action: "apply" | "unbind";
+  action: "apply" | "unbind" | "link-existing";
   licenseId?: string;
 };
 type Outcome = { ok: true; handled: boolean } | { ok: false; code: string; status: number };
@@ -186,6 +186,7 @@ export class TeamEnrollments {
         if (!remove && entry?.state === "removing") throw pendingInvitation();
         if (!remove && entry?.state === "invited") return { ok: true, handled: true };
         if (!remove && entry?.state === "team_review") throw teamReview();
+        if (input.action === "link-existing" && entry) throw teamReview();
         if (!entry && rows.length)
           throw new ApplicationError(
             409,
@@ -203,7 +204,7 @@ export class TeamEnrollments {
         }
         log.info("testflight:team-updated", {
           appId: app.appId,
-          operation: remove ? "unbind" : "apply",
+          operation: remove ? "unbind" : input.action,
         });
         return { ok: true, handled: true };
       } finally {
@@ -241,7 +242,30 @@ export class TeamEnrollments {
       throw new ApplicationError(403, "license_required", "An active license is required.");
     const access = await boundGroup(app);
     if (!access.internal) throw unavailableGroup();
-    if (await member(access, { email })) throw alreadyMember();
+    const current = await member(access, { email });
+    if (input.action === "link-existing") {
+      if (!current) throw teamReview();
+      const grant = await planAccess(app, email);
+      if (grant.kind !== "existing") throw teamReview();
+      const entry: Enrollment = {
+        ...scopeOf(access),
+        email,
+        subject,
+        licenseId,
+        grant,
+        state: "invited",
+        testerId: current.id,
+        attempts: 0,
+        joining: false,
+      };
+      this.storage.transactionSync(() => {
+        if (this.registry.reserve(lease, entry, subject, email, true) !== "ok")
+          throw alreadyMember();
+        this.write(lease, entry, null);
+      });
+      return;
+    }
+    if (current) throw alreadyMember();
     const policy = await requireInvitation(access);
     const grant = await planAccess(app, email);
     const entry: Enrollment = {
