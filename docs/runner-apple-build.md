@@ -24,7 +24,7 @@ Without `--prepare-system` the command updates only the service, the client and 
 ## Use
 
 ```sh
-apple-build OUTPUT_DIR -C JOB_DIR build.sh SOURCE...
+/usr/local/bin/apple-build OUTPUT_DIR -C JOB_DIR build.sh SOURCE...
 ```
 
 The arguments after `OUTPUT_DIR` go to `tar`. The container unpacks the files into `/work`, runs `/work/build.sh` on Linux and returns `/work/out`. `guest TIMEOUT_SECONDS SCRIPT [ARG...]` runs a script inside macOS, where `/work` is the same directory. Compile Rust on Linux with the iPhoneOS SDK under `/Applications/Xcode.app`; it is several times slower in the guest.
