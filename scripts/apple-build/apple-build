@@ -1,0 +1,45 @@
+#!/usr/bin/python3 -I
+"""Usage: apple-build OUTPUT_DIR TAR_ARG... Sends a tar of the job to the build service and unpacks its output."""
+import socket
+import struct
+import subprocess
+import sys
+
+output, tar_args = sys.argv[1], sys.argv[2:]
+conn = socket.socket(socket.AF_UNIX)
+conn.connect("/run/apple-build.sock")
+
+
+def receive(size):
+    data = bytearray()
+    while len(data) < size:
+        chunk = conn.recv(size - len(data))
+        if not chunk:
+            sys.exit("apple-build: the service closed the connection")
+        data += chunk
+    return bytes(data)
+
+
+pack = subprocess.Popen(["/usr/bin/tar", "-cf", "-", *tar_args], stdout=subprocess.PIPE)
+while chunk := pack.stdout.read(1 << 20):
+    conn.sendall(b"D" + struct.pack(">I", len(chunk)) + chunk)
+if pack.wait() != 0:
+    sys.exit("apple-build: could not pack the job")
+conn.sendall(b"Z" + struct.pack(">I", 0))
+
+unpack = subprocess.Popen(["/usr/bin/tar", "-xf", "-", "--no-same-owner", "-C", output], stdin=subprocess.PIPE)
+while True:
+    kind, size = struct.unpack(">cI", receive(5))
+    data = receive(size)
+    if kind == b"L":
+        sys.stdout.buffer.write(data)
+        sys.stdout.flush()
+    elif kind == b"O":
+        unpack.stdin.write(data)
+    else:
+        code = struct.unpack(">I", data)[0]
+        break
+unpack.stdin.close()
+if code == 0 and unpack.wait() != 0:
+    sys.exit("apple-build: could not unpack the output")
+sys.exit(min(code, 255))

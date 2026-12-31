@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Unpacks the job from stdin into /work, runs its build.sh and returns /work/out.
+set -euo pipefail
+export PATH=/opt/apple-build:$PATH
+tar -xf - --no-same-owner -C /work
+mkdir -p /work/out
+cd /work
+bash /work/build.sh </dev/null
+tar -cf /output/out.tar -C /work/out .

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Usage: guest TIMEOUT_SECONDS SCRIPT [ARG...]. Runs a script from /work inside the macOS guest.
+set -euo pipefail
+limit=$1
+shift
+export IDROID_WAIT_NETWORK=0
+exec /bench/action/scripts/run-xcodebuild-linux.sh \
+  --root /bench/root --ikernel /bench/build-ikernel/ikernel --timeout "$limit" --log /tmp/guest-kernel.log -- \
+  /usr/bin/env USER=root LOGNAME=root PATH="/opt/tools/xcodegen/bin:/opt/tools/node/bin:/Applications/Xcode.app/Contents/Developer/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+  /bin/bash "$@"

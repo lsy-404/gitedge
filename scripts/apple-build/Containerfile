@@ -1,0 +1,7 @@
+FROM docker.io/library/ubuntu:24.04
+RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+    ca-certificates clang cmake curl g++ git lld llvm make ninja-build patch python3 time unzip xz-utils zlib1g-dev zstd >/dev/null \
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -s /bench/root/work /work && ln -s /bench/root/Applications /Applications
+COPY --chmod=0755 guest run-job /opt/apple-build/
+ENTRYPOINT ["/opt/apple-build/run-job"]

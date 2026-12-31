@@ -1,0 +1,12 @@
+[Unit]
+Description=Apple build service socket
+
+[Socket]
+ListenStream=/run/apple-build.sock
+SocketGroup=gitedge-runner
+SocketMode=0660
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

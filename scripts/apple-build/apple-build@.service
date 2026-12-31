@@ -1,0 +1,16 @@
+[Unit]
+Description=Apple build in a disposable container
+
+[Service]
+ExecStart=/usr/local/libexec/apple-build-server %i
+ExecStopPost=-/usr/bin/podman rm --force --ignore --time 0 apple-build-%i
+ExecStopPost=-/usr/bin/umount --quiet /var/lib/apple-build/%i/system
+ExecStopPost=/usr/bin/rm -rf --one-file-system /var/lib/apple-build/%i
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+StateDirectory=apple-build
+StateDirectoryMode=0711
+UMask=0077
+RuntimeMaxSec=3h
+KillMode=mixed
