@@ -51,17 +51,18 @@ def receive_input(target):
 
 
 def run(work):
-    out, upper, scratch, system = (work / part for part in ("output", "upper", "scratch", "system"))
-    for path in (out, upper, scratch, system):
+    out, upper, scratch, base, system = (work / part for part in ("output", "upper", "scratch", "base", "system"))
+    for path in (out, upper, scratch, base, system):
         path.mkdir()
         path.chmod(0o755)
         os.chown(path, MAPPED_ROOT, MAPPED_ROOT)
+    subprocess.run(["/usr/bin/mount", "-o", "loop,ro,threads=percpu", STATE / "system.squashfs", base], check=True)
     # Writes to the shared system land in this build's directory and are deleted with it.
-    layers = f"lowerdir={STATE}/system,upperdir={upper},workdir={scratch}"
+    layers = f"lowerdir={base},upperdir={upper},workdir={scratch}"
     subprocess.run(["/usr/bin/mount", "-t", "overlay", "overlay", "-o", layers, system], check=True)
     command = [
         "/usr/bin/podman", "run", "--rm", "-i", "--name", f"apple-build-{name}", "--pull=never", "--network=none",
-        f"--uidmap=0:{MAPPED_ROOT}:65536", f"--gidmap=0:{MAPPED_ROOT}:65536", "--security-opt=no-new-privileges",
+        f"--uidmap=0:{MAPPED_ROOT}:65536", f"--gidmap=0:{MAPPED_ROOT}:65536",
         "--cpus=3", "--memory=16g", "--pids-limit=4000", "--log-driver=none",
         "-v", f"{system}:/bench", "-v", f"{out}:/output", IMAGE,
     ]

@@ -5,7 +5,7 @@
 A GitHub job shares its account with the broker, so the toolchain does not run inside the job. The job sends a tar to `/run/apple-build.sock`; a root-owned systemd unit runs it in a disposable container:
 
 - no network; the only mounts are an empty output directory and a discarded overlay of the prepared system
-- a separate UID range, `no-new-privileges`, 3 CPUs, 16 GiB of memory, 4000 processes and a one-hour limit
+- a separate unprivileged UID range, the default seccomp and AppArmor profiles, 3 CPUs, 16 GiB of memory, 4000 processes and a one-hour limit
 - one build at a time; later connections wait
 - the container and its files are deleted when the build ends or the client disconnects
 
@@ -13,13 +13,15 @@ Runner and signing credentials must not be part of the tar. Submit the packaged 
 
 ## Install
 
-The system needs about 50 GiB of free disk while it is prepared and 31 GiB afterwards. Run this from the repository root on the runner host:
+The system needs about 65 GiB of free disk while it is prepared. It is then stored as one compressed SquashFS image, `/var/lib/apple-build/system.squashfs`, which each build mounts read-only. Run this from the repository root on the runner host:
 
 ```sh
 sudo bash scripts/apple-build/install.sh --prepare-system
 ```
 
-Without `--prepare-system` the command updates only the service, the client and the container entry scripts. The versions are constants in `prepare-system.sh`. iDroid changes several times a day and some commits do not start, so build both apps with a new commit before keeping it.
+Without `--prepare-system` the command updates only the service, the client and the container entry scripts. Do not add `no-new-privileges` to the container: with AppArmor it stops the guest kernel from replacing multithreaded processes, and `swiftc` aborts.
+
+The versions are constants in `prepare-system.sh`. iDroid changes several times a day and some commits do not start, so build both apps with a new commit before keeping it.
 
 ## Use
 

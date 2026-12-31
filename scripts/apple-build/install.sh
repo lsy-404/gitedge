@@ -13,13 +13,15 @@ if [[ "${1:-}" == --prepare-system ]]; then
   podman run --rm --uidmap 0:1700000000:65536 --gidmap 0:1700000000:65536 --pids-limit 4000 \
     -v "$state/system.new:/bench" -v "$PWD/prepare-system.sh:/prepare-system.sh:ro" \
     --entrypoint bash localhost/apple-build:current /prepare-system.sh
-  rm -rf "$state/system"
-  mv "$state/system.new" "$state/system"
+  mksquashfs "$state/system.new" "$state/system.squashfs.new" -comp zstd -Xcompression-level 9 -b 128K -no-progress -noappend
+  rm -rf "$state/system.new"
+  mv "$state/system.squashfs.new" "$state/system.squashfs"
 fi
 install -m 0755 apple-build-server /usr/local/libexec/apple-build-server
 install -m 0755 apple-build /usr/local/bin/apple-build
 install -d -m 0755 /usr/local/lib/apple-build
-install -m 0644 "$state/system/action/scripts/prepare-swiftpm-offline.py" /usr/local/lib/apple-build/prepare-swiftpm.py
+unsquashfs -cat "$state/system.squashfs" action/scripts/prepare-swiftpm-offline.py > /usr/local/lib/apple-build/prepare-swiftpm.py
+chmod 0644 /usr/local/lib/apple-build/prepare-swiftpm.py
 install -m 0644 apple-build.socket apple-build@.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now apple-build.socket
