@@ -58,7 +58,8 @@ def run(work):
         os.chown(path, MAPPED_ROOT, MAPPED_ROOT)
     subprocess.run(["/usr/bin/mount", "-o", "loop,ro,threads=percpu", STATE / "system.squashfs", base], check=True)
     # Writes to the shared system land in this build's directory and are deleted with it.
-    layers = f"lowerdir={base},upperdir={upper},workdir={scratch}"
+    # The guest identifies files by inode number; xino keeps the numbers of both layers apart.
+    layers = f"xino=on,lowerdir={base},upperdir={upper},workdir={scratch}"
     subprocess.run(["/usr/bin/mount", "-t", "overlay", "overlay", "-o", layers, system], check=True)
     command = [
         "/usr/bin/podman", "run", "--rm", "-i", "--name", f"apple-build-{name}", "--pull=never", "--network=none",
